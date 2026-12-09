@@ -1905,6 +1905,10 @@ bool ContactConstraintManager::sSolvePositionConstraint(ContactConstraintBase &i
 
 	bool any_impulse_applied = false;
 
+	// Scaled inertia, only depends on the rotations above so it is calculated once when the first contact point needs it
+	bool inertia_calculated = false;
+	Mat44 inv_i1, inv_i2;
+
 	for (uint32 i = 0; i < constraint.mNumContactPoints; ++i)
 	{
 		WorldContactPoint<Type1, Type2> &wcp = constraint.mContactPoints[i];
@@ -1923,17 +1927,20 @@ bool ContactConstraintManager::sSolvePositionConstraint(ContactConstraintBase &i
 		if (separation < 0.0f)
 		{
 			// Calculate scaled inertia
-			Mat44 inv_i1;
-			if constexpr (Type1 == EMotionType::Dynamic)
-				inv_i1 = constraint.mInvInertiaScale1 * ioBody1.GetMotionPropertiesUnchecked()->GetInverseInertiaForRotation(rotation1);
-			else
-				inv_i1 = Mat44::sZero();
+			if (!inertia_calculated)
+			{
+				inertia_calculated = true;
 
-			Mat44 inv_i2;
-			if constexpr (Type2 == EMotionType::Dynamic)
-				inv_i2 = constraint.mInvInertiaScale2 * ioBody2.GetMotionPropertiesUnchecked()->GetInverseInertiaForRotation(rotation2);
-			else
-				inv_i2 = Mat44::sZero();
+				if constexpr (Type1 == EMotionType::Dynamic)
+					inv_i1 = constraint.mInvInertiaScale1 * ioBody1.GetMotionPropertiesUnchecked()->GetInverseInertiaForRotation(rotation1);
+				else
+					inv_i1 = Mat44::sZero();
+
+				if constexpr (Type2 == EMotionType::Dynamic)
+					inv_i2 = constraint.mInvInertiaScale2 * ioBody2.GetMotionPropertiesUnchecked()->GetInverseInertiaForRotation(rotation2);
+				else
+					inv_i2 = Mat44::sZero();
+			}
 
 			// Update constraint properties (bodies may have moved)
 			wcp.mNonPenetrationConstraint.CalculateConstraintProperties(constraint.mInvMass1, inv_i1, r1, constraint.mInvMass2, inv_i2, r2, ws_normal);

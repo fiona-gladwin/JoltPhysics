@@ -43,6 +43,19 @@ JPH_NAMESPACE_BEGIN
 bool PhysicsSystem::sDrawMotionQualityLinearCast = false;
 #endif // JPH_DEBUG_RENDERER
 
+// Number of times a solver thread spins when it finds no work before giving up its time slice
+static constexpr uint cNumSpinsBeforeYield = 32;
+
+// Tell the CPU that we're in a spin wait loop
+JPH_INLINE static void sSpinWaitPause()
+{
+#if defined(JPH_USE_SSE)
+	_mm_pause();
+#elif defined(JPH_CPU_ARM) && !defined(JPH_COMPILER_MSVC)
+	__asm__ __volatile__("yield");
+#endif
+}
+
 //#define BROAD_PHASE BroadPhaseBruteForce
 #define BROAD_PHASE BroadPhaseQuadTree
 
@@ -1414,6 +1427,7 @@ void PhysicsSystem::JobSolveVelocityConstraints(PhysicsUpdateContext *ioContext,
 	float warm_start_impulse_ratio = mPhysicsSettings.mConstraintWarmStart? (ioStep->mIsFirst? ioContext->mWarmStartImpulseRatio : 1.0f) : 0.0f;
 
 	bool check_islands = true, check_split_islands = mPhysicsSettings.mUseLargeIslandSplitter;
+	uint num_idle_loops = 0;
 	for (;;)
 	{
 		// First try to get work from large islands
@@ -1563,8 +1577,14 @@ void PhysicsSystem::JobSolveVelocityConstraints(PhysicsUpdateContext *ioContext,
 		}
 		else if (check_split_islands)
 		{
-			// If there are split islands, but we didn't do any work, give up a time slice
-			std::this_thread::yield();
+			// If there are split islands, but we didn't do any work, spin for a bit as the next batch usually becomes available soon, then give up a time slice
+			if (++num_idle_loops < cNumSpinsBeforeYield)
+				sSpinWaitPause();
+			else
+			{
+				num_idle_loops = 0;
+				std::this_thread::yield();
+			}
 		}
 		else
 		{
@@ -2551,6 +2571,7 @@ void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext,
 	BodiesToSleep bodies_to_sleep(mBodyManager, (BodyID *)JPH_STACK_ALLOC(BodiesToSleep::cBodiesToSleepSize * sizeof(BodyID)));
 
 	bool check_islands = true, check_split_islands = mPhysicsSettings.mUseLargeIslandSplitter;
+	uint num_idle_loops = 0;
 	for (;;)
 	{
 		// First try to get work from large islands
@@ -2657,8 +2678,14 @@ void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext,
 		}
 		else if (check_split_islands)
 		{
-			// If there are split islands, but we didn't do any work, give up a time slice
-			std::this_thread::yield();
+			// If there are split islands, but we didn't do any work, spin for a bit as the next batch usually becomes available soon, then give up a time slice
+			if (++num_idle_loops < cNumSpinsBeforeYield)
+				sSpinWaitPause();
+			else
+			{
+				num_idle_loops = 0;
+				std::this_thread::yield();
+			}
 		}
 		else
 		{

@@ -1987,6 +1987,68 @@ void ContactConstraintManager::StoreAppliedImpulses(const uint32 *inConstraintOf
 	}
 }
 
+template <EMotionType Type1, EMotionType Type2, uint32 NumContactPoints>
+bool ContactConstraintManager::sSolveVelocityConstraintAndStoreAppliedImpulses(ContactConstraintBase &ioConstraint, MotionProperties *ioMotionProperties1, MotionProperties *ioMotionProperties2, ManifoldCache &inManifoldCache)
+{
+	bool any_impulse_applied = sSolveVelocityConstraint<Type1, Type2, NumContactPoints>(ioConstraint, ioMotionProperties1, ioMotionProperties2);
+	sStoreAppliedImpulses<Type1, Type2>(ioConstraint, inManifoldCache);
+	return any_impulse_applied;
+}
+
+bool ContactConstraintManager::SolveVelocityConstraintsAndStoreAppliedImpulses(const uint32 *inConstraintOffsetBegin, const uint32 *inConstraintOffsetEnd)
+{
+	JPH_PROFILE_FUNCTION();
+
+	// Build dispatch table, indexed by the motion types of the bodies and the number of contact points - 1
+	using DispatchFunc = bool (*)(ContactConstraintBase &, MotionProperties *, MotionProperties *, ManifoldCache &);
+	static_assert(MaxContactPoints == 4, "Update the table below");
+	static const DispatchFunc table[3][3][MaxContactPoints] = {
+		{
+			{ }, // Static vs static doesn't exist
+			{ }, // Static vs kinematic doesn't exist
+			{ sSolveVelocityConstraintAndStoreAppliedImpulses<EMotionType::Static, EMotionType::Dynamic, 1>, sSolveVelocityConstraintAndStoreAppliedImpulses<EMotionType::Static, EMotionType::Dynamic, 2>, sSolveVelocityConstraintAndStoreAppliedImpulses<EMotionType::Static, EMotionType::Dynamic, 3>, sSolveVelocityConstraintAndStoreAppliedImpulses<EMotionType::Static, EMotionType::Dynamic, 4> }
+		},
+		{
+			{ }, // Kinematic vs static doesn't exist
+			{ }, // Kinematic vs kinematic doesn't exist
+			{ sSolveVelocityConstraintAndStoreAppliedImpulses<EMotionType::Kinematic, EMotionType::Dynamic, 1>, sSolveVelocityConstraintAndStoreAppliedImpulses<EMotionType::Kinematic, EMotionType::Dynamic, 2>, sSolveVelocityConstraintAndStoreAppliedImpulses<EMotionType::Kinematic, EMotionType::Dynamic, 3>, sSolveVelocityConstraintAndStoreAppliedImpulses<EMotionType::Kinematic, EMotionType::Dynamic, 4> }
+		},
+		{
+			{ sSolveVelocityConstraintAndStoreAppliedImpulses<EMotionType::Dynamic, EMotionType::Static, 1>, sSolveVelocityConstraintAndStoreAppliedImpulses<EMotionType::Dynamic, EMotionType::Static, 2>, sSolveVelocityConstraintAndStoreAppliedImpulses<EMotionType::Dynamic, EMotionType::Static, 3>, sSolveVelocityConstraintAndStoreAppliedImpulses<EMotionType::Dynamic, EMotionType::Static, 4> },
+			{ sSolveVelocityConstraintAndStoreAppliedImpulses<EMotionType::Dynamic, EMotionType::Kinematic, 1>, sSolveVelocityConstraintAndStoreAppliedImpulses<EMotionType::Dynamic, EMotionType::Kinematic, 2>, sSolveVelocityConstraintAndStoreAppliedImpulses<EMotionType::Dynamic, EMotionType::Kinematic, 3>, sSolveVelocityConstraintAndStoreAppliedImpulses<EMotionType::Dynamic, EMotionType::Kinematic, 4> },
+			{ sSolveVelocityConstraintAndStoreAppliedImpulses<EMotionType::Dynamic, EMotionType::Dynamic, 1>, sSolveVelocityConstraintAndStoreAppliedImpulses<EMotionType::Dynamic, EMotionType::Dynamic, 2>, sSolveVelocityConstraintAndStoreAppliedImpulses<EMotionType::Dynamic, EMotionType::Dynamic, 3>, sSolveVelocityConstraintAndStoreAppliedImpulses<EMotionType::Dynamic, EMotionType::Dynamic, 4> }
+		}
+	};
+
+	if (inConstraintOffsetBegin >= inConstraintOffsetEnd)
+		return false;
+
+	bool any_impulse_applied = false;
+
+	ContactConstraintBase *next_constraint = reinterpret_cast<ContactConstraintBase *>(mConstraints + *inConstraintOffsetBegin);
+	if (inConstraintOffsetBegin + 1 < inConstraintOffsetEnd)
+		PrefetchL1(mConstraints + inConstraintOffsetBegin[1]);
+	for (const uint32 *next_constraint_offset = inConstraintOffsetBegin + 1; next_constraint != nullptr; ++next_constraint_offset)
+	{
+		ContactConstraintBase &constraint = *next_constraint;
+		if (next_constraint_offset < inConstraintOffsetEnd)
+		{
+			next_constraint = reinterpret_cast<ContactConstraintBase *>(mConstraints + *next_constraint_offset);
+			sPrefetchConstraintsAhead(mConstraints, next_constraint_offset + 1, inConstraintOffsetEnd, next_constraint->mBody1, next_constraint->mBody2);
+		}
+		else
+			next_constraint = nullptr;
+
+		// Dispatch to the correct templated form
+		Body &body1 = *constraint.mBody1;
+		Body &body2 = *constraint.mBody2;
+		JPH_ASSERT(constraint.mNumContactPoints >= 1 && constraint.mNumContactPoints <= MaxContactPoints);
+		any_impulse_applied |= table[(int)body1.GetMotionType()][(int)body2.GetMotionType()][constraint.mNumContactPoints - 1](constraint, body1.GetMotionPropertiesUnchecked(), body2.GetMotionPropertiesUnchecked(), *mWriteCache);
+	}
+
+	return any_impulse_applied;
+}
+
 template <EMotionType Type1, EMotionType Type2>
 bool ContactConstraintManager::sSolvePositionConstraint(ContactConstraintBase &ioConstraint, Body &ioBody1, Body &ioBody2, const PhysicsSettings &inSettings, const ManifoldCache &inManifoldCache)
 {

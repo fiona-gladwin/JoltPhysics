@@ -16,7 +16,7 @@
 
 JPH_NAMESPACE_BEGIN
 
-LargeIslandSplitter::EStatus LargeIslandSplitter::Splits::FetchNextBatch(uint inBatchSize, uint32 &outConstraintsBegin, uint32 &outConstraintsEnd, uint32 &outContactsBegin, uint32 &outContactsEnd, bool &outFirstIteration)
+LargeIslandSplitter::EStatus LargeIslandSplitter::Splits::FetchNextBatch(uint inBatchSize, uint32 &outConstraintsBegin, uint32 &outConstraintsEnd, uint32 &outContactsBegin, uint32 &outContactsEnd, bool &outFirstIteration, bool &outLastIteration)
 {
 	// Number of items to take, smaller near the end of a split so the remaining work is spread over more threads
 	uint batch_size = inBatchSize;
@@ -77,6 +77,7 @@ LargeIslandSplitter::EStatus LargeIslandSplitter::Splits::FetchNextBatch(uint in
 			outContactsBegin = split.mContactBufferBegin;
 			outContactsEnd = split.mContactBufferEnd;
 			outFirstIteration = iteration == 0;
+			outLastIteration = iteration == mNumIterations - 1;
 			return EStatus::BatchRetrieved;
 		}
 		else
@@ -123,10 +124,11 @@ LargeIslandSplitter::EStatus LargeIslandSplitter::Splits::FetchNextBatch(uint in
 	}
 
 	outFirstIteration = iteration == 0;
+	outLastIteration = iteration == mNumIterations - 1;
 	return EStatus::BatchRetrieved;
 }
 
-void LargeIslandSplitter::Splits::MarkBatchProcessed(uint inNumProcessed, bool &outLastIteration, bool &outFinalBatch)
+void LargeIslandSplitter::Splits::MarkBatchProcessed(uint inNumProcessed, bool &outFinalBatch)
 {
 	// We fetched this batch, nobody should change the split and or iteration until we mark the last batch as processed so we can safely get the current status
 	uint64 status = mStatus.load(memory_order_relaxed);
@@ -135,9 +137,8 @@ void LargeIslandSplitter::Splits::MarkBatchProcessed(uint inNumProcessed, bool &
 	const Split &split = mSplits[split_index];
 	uint num_items_in_split = split.GetNumItems();
 
-	// Determine if this is the last iteration before possibly incrementing it
+	// Get the iteration before possibly incrementing it
 	int iteration = sGetIteration(status);
-	outLastIteration = iteration == mNumIterations - 1;
 
 	// Add the number of items we processed to the total number of items processed
 	// Note: This needs to happen after we read the status as other threads may update the status after we mark items as processed
@@ -498,7 +499,7 @@ bool LargeIslandSplitter::SplitIsland(uint32 inIslandIndex, const IslandBuilder 
 	return true;
 }
 
-LargeIslandSplitter::EStatus LargeIslandSplitter::FetchNextBatch(uint &outSplitIslandIndex, uint32 *&outConstraintsBegin, uint32 *&outConstraintsEnd, uint32 *&outContactsBegin, uint32 *&outContactsEnd, bool &outFirstIteration)
+LargeIslandSplitter::EStatus LargeIslandSplitter::FetchNextBatch(uint &outSplitIslandIndex, uint32 *&outConstraintsBegin, uint32 *&outConstraintsEnd, uint32 *&outContactsBegin, uint32 *&outContactsEnd, bool &outFirstIteration, bool &outLastIteration)
 {
 	// We can't be done when all islands haven't been submitted yet
 	uint num_splits_created = mNextSplitIsland.load(memory_order_acquire);
@@ -507,7 +508,7 @@ LargeIslandSplitter::EStatus LargeIslandSplitter::FetchNextBatch(uint &outSplitI
 	// Loop over all split islands to find work
 	uint32 constraints_begin, constraints_end, contacts_begin, contacts_end;
 	for (Splits *s = mSplitIslands; s < mSplitIslands + num_splits_created; ++s)
-		switch (s->FetchNextBatch(mBatchSize, constraints_begin, constraints_end, contacts_begin, contacts_end, outFirstIteration))
+		switch (s->FetchNextBatch(mBatchSize, constraints_begin, constraints_end, contacts_begin, contacts_end, outFirstIteration, outLastIteration))
 		{
 		case EStatus::AllBatchesDone:
 			break;
@@ -528,13 +529,13 @@ LargeIslandSplitter::EStatus LargeIslandSplitter::FetchNextBatch(uint &outSplitI
 	return all_done? EStatus::AllBatchesDone : EStatus::WaitingForBatch;
 }
 
-void LargeIslandSplitter::MarkBatchProcessed(uint inSplitIslandIndex, const uint32 *inConstraintsBegin, const uint32 *inConstraintsEnd, const uint32 *inContactsBegin, const uint32 *inContactsEnd, bool &outLastIteration, bool &outFinalBatch)
+void LargeIslandSplitter::MarkBatchProcessed(uint inSplitIslandIndex, const uint32 *inConstraintsBegin, const uint32 *inConstraintsEnd, const uint32 *inContactsBegin, const uint32 *inContactsEnd, bool &outFinalBatch)
 {
 	uint num_items_processed = uint(inConstraintsEnd - inConstraintsBegin) + uint(inContactsEnd - inContactsBegin);
 
 	JPH_ASSERT(inSplitIslandIndex < mNextSplitIsland.load(memory_order_relaxed));
 	Splits &splits = mSplitIslands[inSplitIslandIndex];
-	splits.MarkBatchProcessed(num_items_processed, outLastIteration, outFinalBatch);
+	splits.MarkBatchProcessed(num_items_processed, outFinalBatch);
 }
 
 void LargeIslandSplitter::PrepareForSolvePositions()

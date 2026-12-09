@@ -218,6 +218,9 @@ public:
 	/// Save back the lambdas to the contact cache for the next warm start
 	void						StoreAppliedImpulses(const uint32 *inConstraintOffsetBegin, const uint32 *inConstraintOffsetEnd) const;
 
+	/// Same as SolveVelocityConstraints followed by StoreAppliedImpulses, but in a single pass so that each constraint is stored while it is still in the cache
+	bool						SolveVelocityConstraintsAndStoreAppliedImpulses(const uint32 *inConstraintOffsetBegin, const uint32 *inConstraintOffsetEnd);
+
 	/// Solve position constraints.
 	/// This is using the approach described in 'Modeling and Solving Constraints' by Erin Catto presented at GDC 2007.
 	/// On slide 78 it is suggested to split up the Baumgarte stabilization for positional drift so that it does not
@@ -555,6 +558,10 @@ private:
 	/// Internal helper function to store lambdas applied during sSolveVelocityConstraint.
 	template <EMotionType Type1, EMotionType Type2>
 	static void					sStoreAppliedImpulses(ContactConstraintBase &ioConstraint, ManifoldCache &inManifoldCache);
+
+	/// Internal helper function to solve a single velocity constraint and then store the lambdas that were applied.
+	template <EMotionType Type1, EMotionType Type2, uint32 NumContactPoints>
+	static bool					sSolveVelocityConstraintAndStoreAppliedImpulses(ContactConstraintBase &ioConstraint, MotionProperties *ioMotionProperties1, MotionProperties *ioMotionProperties2, ManifoldCache &inManifoldCache);
 
 	/// Internal helper function to solve a single position constraint. Templated to the motion type to reduce the amount of branches and calculations.
 	template <EMotionType Type1, EMotionType Type2>

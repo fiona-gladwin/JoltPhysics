@@ -1633,6 +1633,26 @@ void ContactConstraintManager::sWarmStartConstraint(ContactConstraintBase &ioCon
 		sSetVelocities<Type1, Type2>(ioMotionProperties1, ioMotionProperties2, linear_velocity1, angular_velocity1, linear_velocity2, angular_velocity2);
 }
 
+/// Prefetch the memory used in the next iterations of the solver loops: the constraint after the next constraint and the bodies of the next constraint.
+/// The next constraint itself was prefetched in the previous iteration so reading its body pointers should not stall.
+static JPH_INLINE void sPrefetchConstraintsAhead(const uint8 *inConstraints, const uint32 *inNextNextConstraintOffset, const uint32 *inConstraintOffsetEnd, const Body *inNextBody1, const Body *inNextBody2)
+{
+	if (inNextNextConstraintOffset < inConstraintOffsetEnd)
+	{
+		const uint8 *constraint = inConstraints + *inNextNextConstraintOffset;
+		PrefetchL1(constraint);
+		PrefetchL1(constraint + JPH_CACHE_LINE_SIZE);
+	}
+
+	for (const Body *body : { inNextBody1, inNextBody2 })
+	{
+		const uint8 *body_start = reinterpret_cast<const uint8 *>(body);
+		for (size_t offset = 0; offset < sizeof(Body); offset += JPH_CACHE_LINE_SIZE)
+			PrefetchL1(body_start + offset);
+		PrefetchL1(body_start + sizeof(Body) - 1);
+	}
+}
+
 template <class MotionPropertiesCallback>
 void ContactConstraintManager::WarmStartVelocityConstraints(const uint32 *inConstraintOffsetBegin, const uint32 *inConstraintOffsetEnd, float inWarmStartImpulseRatio, MotionPropertiesCallback &ioCallback)
 {
@@ -1662,13 +1682,15 @@ void ContactConstraintManager::WarmStartVelocityConstraints(const uint32 *inCons
 		return;
 
 	ContactConstraintBase *next_constraint = reinterpret_cast<ContactConstraintBase *>(mConstraints + *inConstraintOffsetBegin);
+	if (inConstraintOffsetBegin + 1 < inConstraintOffsetEnd)
+		PrefetchL1(mConstraints + inConstraintOffsetBegin[1]);
 	for (const uint32 *next_constraint_offset = inConstraintOffsetBegin + 1; next_constraint != nullptr; ++next_constraint_offset)
 	{
 		ContactConstraintBase &constraint = *next_constraint;
 		if (next_constraint_offset < inConstraintOffsetEnd)
 		{
 			next_constraint = reinterpret_cast<ContactConstraintBase *>(mConstraints + *next_constraint_offset);
-			PrefetchL1(next_constraint);
+			sPrefetchConstraintsAhead(mConstraints, next_constraint_offset + 1, inConstraintOffsetEnd, next_constraint->mBody1, next_constraint->mBody2);
 		}
 		else
 			next_constraint = nullptr;
@@ -1808,13 +1830,15 @@ bool ContactConstraintManager::SolveVelocityConstraints(const uint32 *inConstrai
 	bool any_impulse_applied = false;
 
 	ContactConstraintBase *next_constraint = reinterpret_cast<ContactConstraintBase *>(mConstraints + *inConstraintOffsetBegin);
+	if (inConstraintOffsetBegin + 1 < inConstraintOffsetEnd)
+		PrefetchL1(mConstraints + inConstraintOffsetBegin[1]);
 	for (const uint32 *next_constraint_offset = inConstraintOffsetBegin + 1; next_constraint != nullptr; ++next_constraint_offset)
 	{
 		ContactConstraintBase &constraint = *next_constraint;
 		if (next_constraint_offset < inConstraintOffsetEnd)
 		{
 			next_constraint = reinterpret_cast<ContactConstraintBase *>(mConstraints + *next_constraint_offset);
-			PrefetchL1(next_constraint);
+			sPrefetchConstraintsAhead(mConstraints, next_constraint_offset + 1, inConstraintOffsetEnd, next_constraint->mBody1, next_constraint->mBody2);
 		}
 		else
 			next_constraint = nullptr;
@@ -1873,13 +1897,15 @@ void ContactConstraintManager::StoreAppliedImpulses(const uint32 *inConstraintOf
 
 	// Copy back total applied impulse to cache for the next frame
 	ContactConstraintBase *next_constraint = reinterpret_cast<ContactConstraintBase *>(mConstraints + *inConstraintOffsetBegin);
+	if (inConstraintOffsetBegin + 1 < inConstraintOffsetEnd)
+		PrefetchL1(mConstraints + inConstraintOffsetBegin[1]);
 	for (const uint32 *next_constraint_offset = inConstraintOffsetBegin + 1; next_constraint != nullptr; ++next_constraint_offset)
 	{
 		ContactConstraintBase &constraint = *next_constraint;
 		if (next_constraint_offset < inConstraintOffsetEnd)
 		{
 			next_constraint = reinterpret_cast<ContactConstraintBase *>(mConstraints + *next_constraint_offset);
-			PrefetchL1(next_constraint);
+			sPrefetchConstraintsAhead(mConstraints, next_constraint_offset + 1, inConstraintOffsetEnd, next_constraint->mBody1, next_constraint->mBody2);
 		}
 		else
 			next_constraint = nullptr;
@@ -1977,13 +2003,15 @@ bool ContactConstraintManager::SolvePositionConstraints(const uint32 *inConstrai
 	bool any_impulse_applied = false;
 
 	ContactConstraintBase *next_constraint = reinterpret_cast<ContactConstraintBase *>(mConstraints + *inConstraintOffsetBegin);
+	if (inConstraintOffsetBegin + 1 < inConstraintOffsetEnd)
+		PrefetchL1(mConstraints + inConstraintOffsetBegin[1]);
 	for (const uint32 *next_constraint_offset = inConstraintOffsetBegin + 1; next_constraint != nullptr; ++next_constraint_offset)
 	{
 		ContactConstraintBase &constraint = *next_constraint;
 		if (next_constraint_offset < inConstraintOffsetEnd)
 		{
 			next_constraint = reinterpret_cast<ContactConstraintBase *>(mConstraints + *next_constraint_offset);
-			PrefetchL1(next_constraint);
+			sPrefetchConstraintsAhead(mConstraints, next_constraint_offset + 1, inConstraintOffsetEnd, next_constraint->mBody1, next_constraint->mBody2);
 		}
 		else
 			next_constraint = nullptr;

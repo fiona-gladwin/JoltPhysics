@@ -169,6 +169,8 @@ public:
 private:
 	static constexpr uint	cSplitCombineTreshold = 32;							///< If the number of constraints + contacts in a split is lower than this, we will merge this split into the 'non-parallel split'
 	static constexpr uint	cBatchSize = 16;									///< Number of items to process in a constraint batch
+	static constexpr uint	cTailBatchSize = 4;									///< Number of items to process in a constraint batch when the split is almost done
+	static constexpr uint	cTailItems = 4 * cBatchSize;						///< When this many or fewer items are left in a split, we switch to cTailBatchSize
 
 	uint32					mNumActiveBodies = 0;								///< Cached number of active bodies
 

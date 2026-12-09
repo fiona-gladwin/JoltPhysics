@@ -18,6 +18,9 @@ JPH_NAMESPACE_BEGIN
 
 LargeIslandSplitter::EStatus LargeIslandSplitter::Splits::FetchNextBatch(uint32 &outConstraintsBegin, uint32 &outConstraintsEnd, uint32 &outContactsBegin, uint32 &outContactsEnd, bool &outFirstIteration)
 {
+	// Number of items to take, smaller near the end of a split so the remaining work is spread over more threads
+	uint batch_size = cBatchSize;
+
 	{
 		// First check if we can get a new batch (doing a read to avoid hammering an atomic with an atomic subtract)
 		// Note this also avoids overflowing the status counter if we're done but there's still one thread processing items
@@ -46,13 +49,16 @@ LargeIslandSplitter::EStatus LargeIslandSplitter::Splits::FetchNextBatch(uint32 
 			// Parallel split is split into batches
 			JPH_ASSERT(split_index < mNumSplits);
 			const Split &split = mSplits[split_index];
-			if (item >= split.GetNumItems())
+			uint num_items = split.GetNumItems();
+			if (item >= num_items)
 				return EStatus::WaitingForBatch;
+			if (num_items - item <= cTailItems)
+				batch_size = cTailBatchSize;
 		}
 	}
 
-	// Then try to actually get the batch
-	uint64 status = mStatus.fetch_add(cBatchSize, memory_order_acquire);
+	// Then try to actually get the batch (the batch size only needs to match the amount we add to the status, if the split changed in the meantime any size is fine)
+	uint64 status = mStatus.fetch_add(batch_size, memory_order_acquire);
 	int iteration = sGetIteration(status);
 	if (iteration >= mNumIterations)
 		return EStatus::AllBatchesDone;
@@ -87,7 +93,7 @@ LargeIslandSplitter::EStatus LargeIslandSplitter::Splits::FetchNextBatch(uint32 
 	if (item_begin >= num_items)
 		return EStatus::WaitingForBatch;
 
-	uint item_end = min(item_begin + cBatchSize, num_items);
+	uint item_end = min(item_begin + batch_size, num_items);
 	if (item_end >= num_constraints)
 	{
 		if (item_begin < num_constraints)

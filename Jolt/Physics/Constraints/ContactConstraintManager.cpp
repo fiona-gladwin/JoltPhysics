@@ -1692,10 +1692,11 @@ void ContactConstraintManager::WarmStartVelocityConstraints(const uint32 *inCons
 template void ContactConstraintManager::WarmStartVelocityConstraints<CalculateSolverSteps>(const uint32 *inConstraintOffsetBegin, const uint32 *inConstraintOffsetEnd, float inWarmStartImpulseRatio, CalculateSolverSteps &ioCallback);
 template void ContactConstraintManager::WarmStartVelocityConstraints<DummyCalculateSolverSteps>(const uint32 *inConstraintOffsetBegin, const uint32 *inConstraintOffsetEnd, float inWarmStartImpulseRatio, DummyCalculateSolverSteps &ioCallback);
 
-template <EMotionType Type1, EMotionType Type2>
+template <EMotionType Type1, EMotionType Type2, uint32 NumContactPoints>
 bool ContactConstraintManager::sSolveVelocityConstraint(ContactConstraintBase &ioConstraint, MotionProperties *ioMotionProperties1, MotionProperties *ioMotionProperties2)
 {
 	ContactConstraint<Type1, Type2> &constraint = static_cast<ContactConstraint<Type1, Type2> &>(ioConstraint);
+	JPH_ASSERT(constraint.mNumContactPoints == NumContactPoints);
 
 	bool any_impulse_applied = false;
 
@@ -1716,7 +1717,7 @@ bool ContactConstraintManager::sSolveVelocityConstraint(ContactConstraintBase &i
 	float max_linear_lambda = 0.0f, max_angular_lambda = 0.0f;
 	if (linear_friction_active || angular_friction_active)
 	{
-		for (uint32 i = 0; i < constraint.mNumContactPoints; ++i)
+		for (uint32 i = 0; i < NumContactPoints; ++i)
 		{
 			WorldContactPoint<Type1, Type2> &wcp = constraint.mContactPoints[i];
 			float lambda = wcp.mNonPenetrationConstraint.GetTotalLambda();
@@ -1756,7 +1757,7 @@ bool ContactConstraintManager::sSolveVelocityConstraint(ContactConstraintBase &i
 		any_impulse_applied = true;
 
 	// Then apply all non-penetration constraints
-	for (uint32 i = 0; i < constraint.mNumContactPoints; ++i)
+	for (uint32 i = 0; i < NumContactPoints; ++i)
 	{
 		WorldContactPoint<Type1, Type2> &wcp = constraint.mContactPoints[i];
 
@@ -1782,23 +1783,24 @@ bool ContactConstraintManager::SolveVelocityConstraints(const uint32 *inConstrai
 {
 	JPH_PROFILE_FUNCTION();
 
-	// Build dispatch table
+	// Build dispatch table, indexed by the motion types of the bodies and the number of contact points - 1
 	using DispatchFunc = bool (*)(ContactConstraintBase &, MotionProperties *, MotionProperties *);
-	static const DispatchFunc table[3][3] = {
+	static_assert(MaxContactPoints == 4, "Update the table below");
+	static const DispatchFunc table[3][3][MaxContactPoints] = {
 		{
-			nullptr, // Static vs static doesn't exist
-			nullptr, // Static vs kinematic doesn't exist
-			sSolveVelocityConstraint<EMotionType::Static, EMotionType::Dynamic>
+			{ }, // Static vs static doesn't exist
+			{ }, // Static vs kinematic doesn't exist
+			{ sSolveVelocityConstraint<EMotionType::Static, EMotionType::Dynamic, 1>, sSolveVelocityConstraint<EMotionType::Static, EMotionType::Dynamic, 2>, sSolveVelocityConstraint<EMotionType::Static, EMotionType::Dynamic, 3>, sSolveVelocityConstraint<EMotionType::Static, EMotionType::Dynamic, 4> }
 		},
 		{
-			nullptr, // Kinematic vs static doesn't exist
-			nullptr, // Kinematic vs kinematic doesn't exist
-			sSolveVelocityConstraint<EMotionType::Kinematic, EMotionType::Dynamic>
+			{ }, // Kinematic vs static doesn't exist
+			{ }, // Kinematic vs kinematic doesn't exist
+			{ sSolveVelocityConstraint<EMotionType::Kinematic, EMotionType::Dynamic, 1>, sSolveVelocityConstraint<EMotionType::Kinematic, EMotionType::Dynamic, 2>, sSolveVelocityConstraint<EMotionType::Kinematic, EMotionType::Dynamic, 3>, sSolveVelocityConstraint<EMotionType::Kinematic, EMotionType::Dynamic, 4> }
 		},
 		{
-			sSolveVelocityConstraint<EMotionType::Dynamic, EMotionType::Static>,
-			sSolveVelocityConstraint<EMotionType::Dynamic, EMotionType::Kinematic>,
-			sSolveVelocityConstraint<EMotionType::Dynamic, EMotionType::Dynamic>
+			{ sSolveVelocityConstraint<EMotionType::Dynamic, EMotionType::Static, 1>, sSolveVelocityConstraint<EMotionType::Dynamic, EMotionType::Static, 2>, sSolveVelocityConstraint<EMotionType::Dynamic, EMotionType::Static, 3>, sSolveVelocityConstraint<EMotionType::Dynamic, EMotionType::Static, 4> },
+			{ sSolveVelocityConstraint<EMotionType::Dynamic, EMotionType::Kinematic, 1>, sSolveVelocityConstraint<EMotionType::Dynamic, EMotionType::Kinematic, 2>, sSolveVelocityConstraint<EMotionType::Dynamic, EMotionType::Kinematic, 3>, sSolveVelocityConstraint<EMotionType::Dynamic, EMotionType::Kinematic, 4> },
+			{ sSolveVelocityConstraint<EMotionType::Dynamic, EMotionType::Dynamic, 1>, sSolveVelocityConstraint<EMotionType::Dynamic, EMotionType::Dynamic, 2>, sSolveVelocityConstraint<EMotionType::Dynamic, EMotionType::Dynamic, 3>, sSolveVelocityConstraint<EMotionType::Dynamic, EMotionType::Dynamic, 4> }
 		}
 	};
 
@@ -1822,7 +1824,8 @@ bool ContactConstraintManager::SolveVelocityConstraints(const uint32 *inConstrai
 		// Dispatch to the correct templated form
 		Body &body1 = *constraint.mBody1;
 		Body &body2 = *constraint.mBody2;
-		any_impulse_applied |= table[(int)body1.GetMotionType()][(int)body2.GetMotionType()](constraint, body1.GetMotionPropertiesUnchecked(), body2.GetMotionPropertiesUnchecked());
+		JPH_ASSERT(constraint.mNumContactPoints >= 1 && constraint.mNumContactPoints <= MaxContactPoints);
+		any_impulse_applied |= table[(int)body1.GetMotionType()][(int)body2.GetMotionType()][constraint.mNumContactPoints - 1](constraint, body1.GetMotionPropertiesUnchecked(), body2.GetMotionPropertiesUnchecked());
 	}
 
 	return any_impulse_applied;

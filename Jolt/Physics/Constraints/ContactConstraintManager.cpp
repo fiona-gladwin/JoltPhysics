@@ -1488,7 +1488,9 @@ void ContactConstraintManager::SortContacts(uint32 *ioConstraintOffsetBegin, uin
 {
 	JPH_PROFILE_FUNCTION();
 
-	QuickSort(ioConstraintOffsetBegin, inConstraintOffsetEnd, [this](uint32 inLHS, uint32 inRHS) {
+	// The compare function is a strict total order, so the result doesn't depend on the insertion sort threshold.
+	// Comparing needs to fetch both constraints, so we use a lower threshold than the default to do fewer compares.
+	QuickSort<16>(ioConstraintOffsetBegin, inConstraintOffsetEnd, [this](uint32 inLHS, uint32 inRHS) {
 		const ContactConstraintBase &lhs = *reinterpret_cast<const ContactConstraintBase *>(mConstraints + inLHS);
 		const ContactConstraintBase &rhs = *reinterpret_cast<const ContactConstraintBase *>(mConstraints + inRHS);
 

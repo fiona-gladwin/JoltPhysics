@@ -12,7 +12,7 @@ JPH_NAMESPACE_BEGIN
 template <typename Iterator, typename Compare>
 inline void QuickSortMedianOfThree(Iterator inFirst, Iterator inMiddle, Iterator inLast, Compare inCompare)
 {
-	// This should be guaranteed because we switch over to insertion sort when there's 32 or less elements
+	// This should be guaranteed because we switch over to insertion sort when there are few elements
 	JPH_ASSERT(inFirst != inMiddle && inMiddle != inLast);
 
 	if (inCompare(*inMiddle, *inFirst))
@@ -49,9 +49,13 @@ inline void QuickSortNinther(Iterator inFirst, Iterator inMiddle, Iterator inLas
 }
 
 /// Implementation of the quick sort algorithm. The STL version implementation is not consistent across platforms.
-template <typename Iterator, typename Compare>
+/// cInsertionSortThreshold is the number of elements at or below which we switch to insertion sort.
+/// Note that changing it changes the order of elements that compare equal, so only change it for a compare function that is a strict total order.
+template <int cInsertionSortThreshold = 32, typename Iterator, typename Compare>
 inline void QuickSort(Iterator inBegin, Iterator inEnd, Compare inCompare)
 {
+	static_assert(cInsertionSortThreshold >= 8, "QuickSortNinther needs at least 9 elements");
+
 	// Implementation based on https://en.wikipedia.org/wiki/Quicksort using Hoare's partition scheme
 
 	// Loop so that we only need to do 1 recursive call instead of 2.
@@ -63,7 +67,7 @@ inline void QuickSort(Iterator inBegin, Iterator inEnd, Compare inCompare)
 			return;
 
 		// Fall back to insertion sort if there are too few elements
-		if (num_elements <= 32)
+		if (num_elements <= cInsertionSortThreshold)
 		{
 			InsertionSort(inBegin, inEnd, inCompare);
 			return;
@@ -110,7 +114,7 @@ inline void QuickSort(Iterator inBegin, Iterator inEnd, Compare inCompare)
 		if (j - inBegin < inEnd - j)
 		{
 			// Left side is smaller, recurse to left first
-			QuickSort(inBegin, j, inCompare);
+			QuickSort<cInsertionSortThreshold>(inBegin, j, inCompare);
 
 			// Loop again with the right side to avoid a call
 			inBegin = j;
@@ -118,7 +122,7 @@ inline void QuickSort(Iterator inBegin, Iterator inEnd, Compare inCompare)
 		else
 		{
 			// Right side is smaller, recurse to right first
-			QuickSort(j, inEnd, inCompare);
+			QuickSort<cInsertionSortThreshold>(j, inEnd, inCompare);
 
 			// Loop again with the left side to avoid a call
 			inEnd = j;

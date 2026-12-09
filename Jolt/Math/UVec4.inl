@@ -362,6 +362,21 @@ UVec4 UVec4::sNot(UVec4Arg inV1)
 
 UVec4 UVec4::sSort4True(UVec4Arg inValue, UVec4Arg inIndex)
 {
+#if defined(JPH_USE_SSE4_1)
+	// Look up the byte shuffle that moves the components for which inValue is true to the front and fills the remainder with W.
+	// W always ends up in the result, so the W component of inValue doesn't influence the result.
+	alignas(16) static constexpr uint8 cShuffle[8][16] = {
+		{ 12, 13, 14, 15, 12, 13, 14, 15, 12, 13, 14, 15, 12, 13, 14, 15 },	// W W W W
+		{ 0, 1, 2, 3, 12, 13, 14, 15, 12, 13, 14, 15, 12, 13, 14, 15 },		// X W W W
+		{ 4, 5, 6, 7, 12, 13, 14, 15, 12, 13, 14, 15, 12, 13, 14, 15 },		// Y W W W
+		{ 0, 1, 2, 3, 4, 5, 6, 7, 12, 13, 14, 15, 12, 13, 14, 15 },			// X Y W W
+		{ 8, 9, 10, 11, 12, 13, 14, 15, 12, 13, 14, 15, 12, 13, 14, 15 },	// Z W W W
+		{ 0, 1, 2, 3, 8, 9, 10, 11, 12, 13, 14, 15, 12, 13, 14, 15 },		// X Z W W
+		{ 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 12, 13, 14, 15 },		// Y Z W W
+		{ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 }			// X Y Z W
+	};
+	return _mm_shuffle_epi8(inIndex.mValue, _mm_load_si128(reinterpret_cast<const __m128i *>(cShuffle[inValue.GetTrues() & 0b111])));
+#else
 	// If inValue.z is false then shift W to Z
 	UVec4 v = UVec4::sSelect(inIndex.Swizzle<SWIZZLE_X, SWIZZLE_Y, SWIZZLE_W, SWIZZLE_W>(), inIndex, inValue.SplatZ());
 
@@ -372,6 +387,7 @@ UVec4 UVec4::sSort4True(UVec4Arg inValue, UVec4Arg inIndex)
 	v = UVec4::sSelect(v.Swizzle<SWIZZLE_Y, SWIZZLE_Z, SWIZZLE_W, SWIZZLE_W>(), v, inValue.SplatX());
 
 	return v;
+#endif
 }
 
 UVec4 UVec4::operator * (UVec4Arg inV2) const

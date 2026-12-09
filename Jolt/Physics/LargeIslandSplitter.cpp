@@ -16,7 +16,7 @@
 
 JPH_NAMESPACE_BEGIN
 
-LargeIslandSplitter::EStatus LargeIslandSplitter::Splits::FetchNextBatch(uint inBatchSize, uint32 &outConstraintsBegin, uint32 &outConstraintsEnd, uint32 &outContactsBegin, uint32 &outContactsEnd, bool &outFirstIteration, bool &outLastIteration)
+LargeIslandSplitter::EStatus LargeIslandSplitter::Splits::FetchNextBatch(uint inBatchSize, uint32 &outConstraintsBegin, uint32 &outConstraintsEnd, uint32 &outContactsBegin, uint32 &outContactsEnd, bool &outFirstIteration, bool &outLastIteration, bool &outParallelSplit)
 {
 	// Number of items to take, smaller near the end of a split so the remaining work is spread over more threads
 	uint batch_size = inBatchSize;
@@ -78,6 +78,7 @@ LargeIslandSplitter::EStatus LargeIslandSplitter::Splits::FetchNextBatch(uint in
 			outContactsEnd = split.mContactBufferEnd;
 			outFirstIteration = iteration == 0;
 			outLastIteration = iteration == mNumIterations - 1;
+			outParallelSplit = false;
 			return EStatus::BatchRetrieved;
 		}
 		else
@@ -125,6 +126,7 @@ LargeIslandSplitter::EStatus LargeIslandSplitter::Splits::FetchNextBatch(uint in
 
 	outFirstIteration = iteration == 0;
 	outLastIteration = iteration == mNumIterations - 1;
+	outParallelSplit = true;
 	return EStatus::BatchRetrieved;
 }
 
@@ -499,7 +501,7 @@ bool LargeIslandSplitter::SplitIsland(uint32 inIslandIndex, const IslandBuilder 
 	return true;
 }
 
-LargeIslandSplitter::EStatus LargeIslandSplitter::FetchNextBatch(uint &outSplitIslandIndex, uint32 *&outConstraintsBegin, uint32 *&outConstraintsEnd, uint32 *&outContactsBegin, uint32 *&outContactsEnd, bool &outFirstIteration, bool &outLastIteration)
+LargeIslandSplitter::EStatus LargeIslandSplitter::FetchNextBatch(uint &outSplitIslandIndex, uint32 *&outConstraintsBegin, uint32 *&outConstraintsEnd, uint32 *&outContactsBegin, uint32 *&outContactsEnd, bool &outFirstIteration, bool &outLastIteration, bool &outParallelSplit)
 {
 	// We can't be done when all islands haven't been submitted yet
 	uint num_splits_created = mNextSplitIsland.load(memory_order_acquire);
@@ -508,7 +510,7 @@ LargeIslandSplitter::EStatus LargeIslandSplitter::FetchNextBatch(uint &outSplitI
 	// Loop over all split islands to find work
 	uint32 constraints_begin, constraints_end, contacts_begin, contacts_end;
 	for (Splits *s = mSplitIslands; s < mSplitIslands + num_splits_created; ++s)
-		switch (s->FetchNextBatch(mBatchSize, constraints_begin, constraints_end, contacts_begin, contacts_end, outFirstIteration, outLastIteration))
+		switch (s->FetchNextBatch(mBatchSize, constraints_begin, constraints_end, contacts_begin, contacts_end, outFirstIteration, outLastIteration, outParallelSplit))
 		{
 		case EStatus::AllBatchesDone:
 			break;

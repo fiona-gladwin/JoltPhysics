@@ -1433,10 +1433,10 @@ void PhysicsSystem::JobSolveVelocityConstraints(PhysicsUpdateContext *ioContext,
 		// First try to get work from large islands
 		if (check_split_islands)
 		{
-			bool first_iteration, last_iteration;
+			bool first_iteration, last_iteration, parallel_split;
 			uint split_island_index;
 			uint32 *constraints_begin, *constraints_end, *contacts_begin, *contacts_end;
-			switch (mLargeIslandSplitter.FetchNextBatch(split_island_index, constraints_begin, constraints_end, contacts_begin, contacts_end, first_iteration, last_iteration))
+			switch (mLargeIslandSplitter.FetchNextBatch(split_island_index, constraints_begin, constraints_end, contacts_begin, contacts_end, first_iteration, last_iteration, parallel_split))
 			{
 			case LargeIslandSplitter::EStatus::BatchRetrieved:
 				{
@@ -1459,7 +1459,13 @@ void PhysicsSystem::JobSolveVelocityConstraints(PhysicsUpdateContext *ioContext,
 					{
 						// Solve velocity constraints
 						ConstraintManager::sSolveVelocityConstraints(active_constraints, constraints_begin, constraints_end, delta_time);
-						if (last_iteration)
+						if (parallel_split)
+						{
+							mContactManager.SolveIndependentVelocityConstraints(contacts_begin, contacts_end);
+							if (last_iteration)
+								mContactManager.StoreAppliedImpulses(contacts_begin, contacts_end); // Save back the lambdas in the contact cache for the warm start of the next physics update
+						}
+						else if (last_iteration)
 							mContactManager.SolveVelocityConstraintsAndStoreAppliedImpulses(contacts_begin, contacts_end); // Also save back the lambdas in the contact cache for the warm start of the next physics update
 						else
 							mContactManager.SolveVelocityConstraints(contacts_begin, contacts_end);
@@ -2593,10 +2599,10 @@ void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext,
 		// First try to get work from large islands
 		if (check_split_islands)
 		{
-			bool first_iteration, last_iteration;
+			bool first_iteration, last_iteration, parallel_split;
 			uint split_island_index;
 			uint32 *constraints_begin, *constraints_end, *contacts_begin, *contacts_end;
-			switch (mLargeIslandSplitter.FetchNextBatch(split_island_index, constraints_begin, constraints_end, contacts_begin, contacts_end, first_iteration, last_iteration))
+			switch (mLargeIslandSplitter.FetchNextBatch(split_island_index, constraints_begin, constraints_end, contacts_begin, contacts_end, first_iteration, last_iteration, parallel_split))
 			{
 			case LargeIslandSplitter::EStatus::BatchRetrieved:
 				{

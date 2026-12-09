@@ -1925,6 +1925,216 @@ bool ContactConstraintManager::SolveVelocityConstraints(const uint32 *inConstrai
 }
 
 template <EMotionType Type1, EMotionType Type2>
+bool ContactConstraintManager::sSolveVelocityConstraintPair(ContactConstraintBase &ioConstraintA, MotionProperties *ioMotionPropertiesA1, MotionProperties *ioMotionPropertiesA2, ContactConstraintBase &ioConstraintB, MotionProperties *ioMotionPropertiesB1, MotionProperties *ioMotionPropertiesB2)
+{
+	// Does the same calculations as sSolveVelocityConstraint, but split up in steps so that we can alternate between two constraints
+	struct Solver
+	{
+		JPH_INLINE			Solver(ContactConstraintBase &ioConstraint, MotionProperties *ioMotionProperties1, MotionProperties *ioMotionProperties2) :
+			mConstraint(static_cast<ContactConstraint<Type1, Type2> &>(ioConstraint)),
+			mMotionProperties1(ioMotionProperties1),
+			mMotionProperties2(ioMotionProperties2)
+		{
+			// Get velocities
+			sGetVelocities<Type1, Type2>(mMotionProperties1, mMotionProperties2, mLinearVelocity1, mAngularVelocity1, mLinearVelocity2, mAngularVelocity2);
+
+			mLinearFrictionActive = mConstraint.mFrictionConstraint1.IsActive() || mConstraint.mFrictionConstraint2.IsActive();
+			mAngularFrictionActive = mConstraint.mAngularFrictionConstraint.IsActive();
+
+			// Calculate max impulse that can be applied using the non-penetration impulse from the previous iteration
+			if (mLinearFrictionActive || mAngularFrictionActive)
+			{
+				for (uint32 i = 0; i < mConstraint.mNumContactPoints; ++i)
+				{
+					WorldContactPoint<Type1, Type2> &wcp = mConstraint.mContactPoints[i];
+					float lambda = wcp.mNonPenetrationConstraint.GetTotalLambda();
+					mMaxLinearLambda += lambda;
+					mMaxAngularLambda += wcp.mDistanceToFrictionCenter * lambda;
+				}
+				mMaxLinearLambda *= mConstraint.mCombinedFriction;
+				mMaxAngularLambda *= mConstraint.mCombinedFriction;
+			}
+		}
+
+		JPH_INLINE void		SolveFriction()
+		{
+			// First apply friction constraint (non-penetration is more important than friction)
+			if (mLinearFrictionActive)
+			{
+				// Calculate impulse to stop motion in tangential direction
+				Vec3 t1, t2;
+				mConstraint.GetTangents(t1, t2);
+				float lambda1 = mConstraint.mFrictionConstraint1.SolveVelocityConstraintGetTotalLambda(mLinearVelocity1, mAngularVelocity1, mLinearVelocity2, mAngularVelocity2, t1);
+				float lambda2 = mConstraint.mFrictionConstraint2.SolveVelocityConstraintGetTotalLambda(mLinearVelocity1, mAngularVelocity1, mLinearVelocity2, mAngularVelocity2, t2);
+
+				// If the total lambda that we will apply is too large, scale it back
+				float total_lambda_sq = Square(lambda1) + Square(lambda2);
+				if (total_lambda_sq > Square(mMaxLinearLambda) + FLT_MIN) // ensure total_lambda_sq > FLT_MIN to avoid division by zero in MulRSqrtApproximate
+				{
+					float scale = MulRSqrtApproximate(mMaxLinearLambda, total_lambda_sq);
+					lambda1 *= scale;
+					lambda2 *= scale;
+				}
+
+				// Apply the friction impulse
+				if (mConstraint.mFrictionConstraint1.SolveVelocityConstraintApplyLambda(mLinearVelocity1, mAngularVelocity1, mLinearVelocity2, mAngularVelocity2, mConstraint.mInvMass1, mConstraint.mInvMass2, t1, lambda1))
+					mAnyImpulseApplied = true;
+				if (mConstraint.mFrictionConstraint2.SolveVelocityConstraintApplyLambda(mLinearVelocity1, mAngularVelocity1, mLinearVelocity2, mAngularVelocity2, mConstraint.mInvMass1, mConstraint.mInvMass2, t2, lambda2))
+					mAnyImpulseApplied = true;
+			}
+
+			// Apply angular friction
+			if (mAngularFrictionActive && mConstraint.mAngularFrictionConstraint.SolveVelocityConstraint(mAngularVelocity1, mAngularVelocity2, mConstraint.GetWorldSpaceNormal(), -mMaxAngularLambda, mMaxAngularLambda))
+				mAnyImpulseApplied = true;
+		}
+
+		JPH_INLINE void		SolveNonPenetration(uint32 inContactPointIndex)
+		{
+			WorldContactPoint<Type1, Type2> &wcp = mConstraint.mContactPoints[inContactPointIndex];
+			Vec3 ws_normal = mConstraint.GetWorldSpaceNormal();
+
+			// Calculate impulse
+			float total_lambda = wcp.mNonPenetrationConstraint.SolveVelocityConstraintGetTotalLambda(mLinearVelocity1, mAngularVelocity1, mLinearVelocity2, mAngularVelocity2, ws_normal);
+
+			// Contact constraints can only push and not pull
+			total_lambda = max(total_lambda, 0.0f);
+
+			// Apply impulse
+			if (wcp.mNonPenetrationConstraint.SolveVelocityConstraintApplyLambda(mLinearVelocity1, mAngularVelocity1, mLinearVelocity2, mAngularVelocity2, mConstraint.mInvMass1, mConstraint.mInvMass2, ws_normal, total_lambda))
+				mAnyImpulseApplied = true;
+		}
+
+		JPH_INLINE bool		Finish()
+		{
+			if (!mAnyImpulseApplied)
+				return false;
+
+			sSetVelocities<Type1, Type2>(mMotionProperties1, mMotionProperties2, mLinearVelocity1, mAngularVelocity1, mLinearVelocity2, mAngularVelocity2);
+			return true;
+		}
+
+		ContactConstraint<Type1, Type2> &mConstraint;
+		MotionProperties *	mMotionProperties1;
+		MotionProperties *	mMotionProperties2;
+		Vec3				mLinearVelocity1;
+		Vec3				mAngularVelocity1;
+		Vec3				mLinearVelocity2;
+		Vec3				mAngularVelocity2;
+		float				mMaxLinearLambda = 0.0f;
+		float				mMaxAngularLambda = 0.0f;
+		bool				mLinearFrictionActive;
+		bool				mAngularFrictionActive;
+		bool				mAnyImpulseApplied = false;
+	};
+
+	// The constraints don't share a dynamic body, so alternating between them gives the same result as solving them one after the other
+	Solver a(ioConstraintA, ioMotionPropertiesA1, ioMotionPropertiesA2);
+	Solver b(ioConstraintB, ioMotionPropertiesB1, ioMotionPropertiesB2);
+
+	a.SolveFriction();
+	b.SolveFriction();
+
+	// Then apply all non-penetration constraints
+	uint32 num_contact_points = max(a.mConstraint.mNumContactPoints, b.mConstraint.mNumContactPoints);
+	for (uint32 i = 0; i < num_contact_points; ++i)
+	{
+		if (i < a.mConstraint.mNumContactPoints)
+			a.SolveNonPenetration(i);
+		if (i < b.mConstraint.mNumContactPoints)
+			b.SolveNonPenetration(i);
+	}
+
+	bool any_impulse_applied_a = a.Finish();
+	bool any_impulse_applied_b = b.Finish();
+	return any_impulse_applied_a || any_impulse_applied_b;
+}
+
+bool ContactConstraintManager::SolveIndependentVelocityConstraints(const uint32 *inConstraintOffsetBegin, const uint32 *inConstraintOffsetEnd)
+{
+	JPH_PROFILE_FUNCTION();
+
+	// Build dispatch tables, the single constraint table is indexed by the motion types of the bodies and the number of contact points - 1
+	using DispatchFunc = bool (*)(ContactConstraintBase &, MotionProperties *, MotionProperties *);
+	static_assert(MaxContactPoints == 4, "Update the table below");
+	static const DispatchFunc table[3][3][MaxContactPoints] = {
+		{
+			{ }, // Static vs static doesn't exist
+			{ }, // Static vs kinematic doesn't exist
+			{ sSolveVelocityConstraint<EMotionType::Static, EMotionType::Dynamic, 1>, sSolveVelocityConstraint<EMotionType::Static, EMotionType::Dynamic, 2>, sSolveVelocityConstraint<EMotionType::Static, EMotionType::Dynamic, 3>, sSolveVelocityConstraint<EMotionType::Static, EMotionType::Dynamic, 4> }
+		},
+		{
+			{ }, // Kinematic vs static doesn't exist
+			{ }, // Kinematic vs kinematic doesn't exist
+			{ sSolveVelocityConstraint<EMotionType::Kinematic, EMotionType::Dynamic, 1>, sSolveVelocityConstraint<EMotionType::Kinematic, EMotionType::Dynamic, 2>, sSolveVelocityConstraint<EMotionType::Kinematic, EMotionType::Dynamic, 3>, sSolveVelocityConstraint<EMotionType::Kinematic, EMotionType::Dynamic, 4> }
+		},
+		{
+			{ sSolveVelocityConstraint<EMotionType::Dynamic, EMotionType::Static, 1>, sSolveVelocityConstraint<EMotionType::Dynamic, EMotionType::Static, 2>, sSolveVelocityConstraint<EMotionType::Dynamic, EMotionType::Static, 3>, sSolveVelocityConstraint<EMotionType::Dynamic, EMotionType::Static, 4> },
+			{ sSolveVelocityConstraint<EMotionType::Dynamic, EMotionType::Kinematic, 1>, sSolveVelocityConstraint<EMotionType::Dynamic, EMotionType::Kinematic, 2>, sSolveVelocityConstraint<EMotionType::Dynamic, EMotionType::Kinematic, 3>, sSolveVelocityConstraint<EMotionType::Dynamic, EMotionType::Kinematic, 4> },
+			{ sSolveVelocityConstraint<EMotionType::Dynamic, EMotionType::Dynamic, 1>, sSolveVelocityConstraint<EMotionType::Dynamic, EMotionType::Dynamic, 2>, sSolveVelocityConstraint<EMotionType::Dynamic, EMotionType::Dynamic, 3>, sSolveVelocityConstraint<EMotionType::Dynamic, EMotionType::Dynamic, 4> }
+		}
+	};
+	using PairDispatchFunc = bool (*)(ContactConstraintBase &, MotionProperties *, MotionProperties *, ContactConstraintBase &, MotionProperties *, MotionProperties *);
+	static const PairDispatchFunc pair_table[3][3] = {
+		{
+			nullptr, // Static vs static doesn't exist
+			nullptr, // Static vs kinematic doesn't exist
+			sSolveVelocityConstraintPair<EMotionType::Static, EMotionType::Dynamic>
+		},
+		{
+			nullptr, // Kinematic vs static doesn't exist
+			nullptr, // Kinematic vs kinematic doesn't exist
+			sSolveVelocityConstraintPair<EMotionType::Kinematic, EMotionType::Dynamic>
+		},
+		{
+			sSolveVelocityConstraintPair<EMotionType::Dynamic, EMotionType::Static>,
+			sSolveVelocityConstraintPair<EMotionType::Dynamic, EMotionType::Kinematic>,
+			sSolveVelocityConstraintPair<EMotionType::Dynamic, EMotionType::Dynamic>
+		}
+	};
+
+	bool any_impulse_applied = false;
+
+	const uint32 *constraint_offset = inConstraintOffsetBegin;
+	while (constraint_offset < inConstraintOffsetEnd)
+	{
+		ContactConstraintBase &constraint_a = *reinterpret_cast<ContactConstraintBase *>(mConstraints + constraint_offset[0]);
+		Body &body_a1 = *constraint_a.mBody1;
+		Body &body_a2 = *constraint_a.mBody2;
+		int type_a1 = (int)body_a1.GetMotionType();
+		int type_a2 = (int)body_a2.GetMotionType();
+
+		if (constraint_offset + 1 < inConstraintOffsetEnd)
+		{
+			// Prefetch the two constraints after the next one
+			if (constraint_offset + 2 < inConstraintOffsetEnd)
+			{
+				PrefetchL1(mConstraints + constraint_offset[2]);
+				if (constraint_offset + 3 < inConstraintOffsetEnd)
+					PrefetchL1(mConstraints + constraint_offset[3]);
+			}
+
+			// If the next constraint has the same motion types, solve both at the same time
+			ContactConstraintBase &constraint_b = *reinterpret_cast<ContactConstraintBase *>(mConstraints + constraint_offset[1]);
+			Body &body_b1 = *constraint_b.mBody1;
+			Body &body_b2 = *constraint_b.mBody2;
+			if ((int)body_b1.GetMotionType() == type_a1 && (int)body_b2.GetMotionType() == type_a2)
+			{
+				any_impulse_applied |= pair_table[type_a1][type_a2](constraint_a, body_a1.GetMotionPropertiesUnchecked(), body_a2.GetMotionPropertiesUnchecked(), constraint_b, body_b1.GetMotionPropertiesUnchecked(), body_b2.GetMotionPropertiesUnchecked());
+				constraint_offset += 2;
+				continue;
+			}
+		}
+
+		// Solve a single constraint
+		JPH_ASSERT(constraint_a.mNumContactPoints >= 1 && constraint_a.mNumContactPoints <= MaxContactPoints);
+		any_impulse_applied |= table[type_a1][type_a2][constraint_a.mNumContactPoints - 1](constraint_a, body_a1.GetMotionPropertiesUnchecked(), body_a2.GetMotionPropertiesUnchecked());
+		++constraint_offset;
+	}
+
+	return any_impulse_applied;
+}
+
+template <EMotionType Type1, EMotionType Type2>
 void ContactConstraintManager::sStoreAppliedImpulses(ContactConstraintBase &ioConstraint, ManifoldCache &inManifoldCache)
 {
 	ContactConstraint<Type1, Type2> &constraint = static_cast<ContactConstraint<Type1, Type2> &>(ioConstraint);

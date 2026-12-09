@@ -752,9 +752,10 @@ void ContactConstraintManager::PrepareConstraintBuffer(PhysicsUpdateContext *inC
 	mReadCache = &mCache[mCacheWriteIdx ^ 1];
 	mWriteCache = &mCache[mCacheWriteIdx];
 
-	// Allocate temporary constraint buffer
+	// Allocate temporary constraint buffer, aligned to the cache line size
 	JPH_ASSERT(mConstraints == nullptr);
-	mConstraints = (uint8 *)inContext->mTempAllocator->Allocate(mMaxConstraints * cMaxConstraintSize);
+	mConstraintsAllocation = (uint8 *)inContext->mTempAllocator->Allocate(mMaxConstraints * cMaxConstraintSize + JPH_CACHE_LINE_SIZE);
+	mConstraints = AlignUp(mConstraintsAllocation, JPH_CACHE_LINE_SIZE);
 	JPH_ASSERT(mConstraintIdxToOffset == nullptr);
 	mConstraintIdxToOffset = (uint32 *)inContext->mTempAllocator->Allocate(mMaxConstraints * sizeof(uint32));
 }
@@ -762,8 +763,9 @@ void ContactConstraintManager::PrepareConstraintBuffer(PhysicsUpdateContext *inC
 template <EMotionType Type1, EMotionType Type2>
 JPH_INLINE ContactConstraintManager::ContactConstraint<Type1, Type2> *ContactConstraintManager::CreateConstraint(bool &ioActivateAndLinkBodies, Body &inBody1, Body &inBody2, uint64 inSortKey, uint32 inCachedManifoldHandle, Vec3Arg inWorldSpaceNormal, const ContactSettings &inSettings, uint32 inNumContactPoints)
 {
-	// Calculate the size of this constraint
-	uint32 constraint_size = (uint32)AlignUp(sizeof(ContactConstraint<Type1, Type2>) + (inNumContactPoints - 1) * sizeof(WorldContactPoint<Type1, Type2>), alignof(ContactConstraint<Type1, Type2>));
+	// Calculate the size of this constraint, round up to the cache line size so that constraints never share a cache line
+	uint32 constraint_size = (uint32)AlignUp(sizeof(ContactConstraint<Type1, Type2>) + (inNumContactPoints - 1) * sizeof(WorldContactPoint<Type1, Type2>), JPH_CACHE_LINE_SIZE);
+	static_assert(JPH_CACHE_LINE_SIZE % alignof(ContactConstraint<Type1, Type2>) == 0);
 	JPH_ASSERT(constraint_size <= cMaxConstraintSize);
 
 	// Reserve space for constraint
@@ -2014,7 +2016,8 @@ void ContactConstraintManager::FinishConstraintBuffer()
 	// Free constraints buffer
 	mUpdateContext->mTempAllocator->Free(mConstraintIdxToOffset, mMaxConstraints * sizeof(uint32));
 	mConstraintIdxToOffset = nullptr;
-	mUpdateContext->mTempAllocator->Free(mConstraints, mMaxConstraints * cMaxConstraintSize);
+	mUpdateContext->mTempAllocator->Free(mConstraintsAllocation, mMaxConstraints * cMaxConstraintSize + JPH_CACHE_LINE_SIZE);
+	mConstraintsAllocation = nullptr;
 	mConstraints = nullptr;
 	mNumConstraintsAndNextConstraintOffset = 0;
 

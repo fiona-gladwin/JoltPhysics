@@ -1519,6 +1519,9 @@ void PhysicsSystem::JobSolveVelocityConstraints(PhysicsUpdateContext *ioContext,
 			// Sort contacts to give a deterministic simulation
 			mContactManager.SortContacts(contacts_begin, contacts_end);
 
+			// Place the contacts in memory in the order in which they will be solved
+			mContactManager.CompactContacts(contacts_begin, contacts_end);
+
 			// Split up large islands
 		#ifdef JPH_TRACK_SIMULATION_STATS
 			bool is_large_island = true;

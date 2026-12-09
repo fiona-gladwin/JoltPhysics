@@ -548,7 +548,8 @@ private:
 	static void					sWarmStartConstraint(ContactConstraintBase &ioConstraint, MotionProperties *ioMotionProperties1, MotionProperties *ioMotionProperties2, float inWarmStartImpulseRatio);
 
 	/// Internal helper function to solve a single velocity constraint. Templated to the motion type to reduce the amount of branches and calculations.
-	template <EMotionType Type1, EMotionType Type2>
+	/// Also templated to the number of contact points so that the loops over the contact points can be unrolled.
+	template <EMotionType Type1, EMotionType Type2, uint32 NumContactPoints>
 	static bool					sSolveVelocityConstraint(ContactConstraintBase &ioConstraint, MotionProperties *ioMotionProperties1, MotionProperties *ioMotionProperties2);
 
 	/// Internal helper function to store lambdas applied during sSolveVelocityConstraint.

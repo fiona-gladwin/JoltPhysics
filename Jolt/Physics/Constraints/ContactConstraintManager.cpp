@@ -752,9 +752,10 @@ void ContactConstraintManager::PrepareConstraintBuffer(PhysicsUpdateContext *inC
 	mReadCache = &mCache[mCacheWriteIdx ^ 1];
 	mWriteCache = &mCache[mCacheWriteIdx];
 
-	// Allocate temporary constraint buffer
+	// Allocate temporary constraint buffer, aligned to the cache line size
 	JPH_ASSERT(mConstraints == nullptr);
-	mConstraints = (uint8 *)inContext->mTempAllocator->Allocate(mMaxConstraints * cMaxConstraintSize);
+	mConstraintsAllocation = (uint8 *)inContext->mTempAllocator->Allocate(mMaxConstraints * cMaxConstraintSize + JPH_CACHE_LINE_SIZE);
+	mConstraints = AlignUp(mConstraintsAllocation, JPH_CACHE_LINE_SIZE);
 	JPH_ASSERT(mConstraintIdxToOffset == nullptr);
 	mConstraintIdxToOffset = (uint32 *)inContext->mTempAllocator->Allocate(mMaxConstraints * sizeof(uint32));
 }
@@ -2086,7 +2087,8 @@ void ContactConstraintManager::FinishConstraintBuffer()
 	// Free constraints buffer
 	mUpdateContext->mTempAllocator->Free(mConstraintIdxToOffset, mMaxConstraints * sizeof(uint32));
 	mConstraintIdxToOffset = nullptr;
-	mUpdateContext->mTempAllocator->Free(mConstraints, mMaxConstraints * cMaxConstraintSize);
+	mUpdateContext->mTempAllocator->Free(mConstraintsAllocation, mMaxConstraints * cMaxConstraintSize + JPH_CACHE_LINE_SIZE);
+	mConstraintsAllocation = nullptr;
 	mConstraints = nullptr;
 	mNumConstraintsAndNextConstraintOffset = 0;
 

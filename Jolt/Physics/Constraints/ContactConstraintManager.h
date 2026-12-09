@@ -503,11 +503,11 @@ private:
 	};
 
 public:
-	/// Maximum size a single constraint can take
-	static constexpr uint32		cMaxConstraintSize = sizeof(ContactConstraint<EMotionType::Dynamic, EMotionType::Dynamic>) + (MaxContactPoints - 1) * sizeof(WorldContactPoint<EMotionType::Dynamic, EMotionType::Dynamic>);
+	/// Maximum size a single constraint can take (constraints are padded to a multiple of the cache line size so that they never share a cache line)
+	static constexpr uint32		cMaxConstraintSize = (sizeof(ContactConstraint<EMotionType::Dynamic, EMotionType::Dynamic>) + (MaxContactPoints - 1) * sizeof(WorldContactPoint<EMotionType::Dynamic, EMotionType::Dynamic>) + JPH_CACHE_LINE_SIZE - 1) & ~uint32(JPH_CACHE_LINE_SIZE - 1);
 
 	/// The maximum value that can be passed to Init for inMaxContactConstraints. Note you should really use a lower value, using this value will cost a lot of memory!
-	static constexpr uint		cMaxContactConstraintsLimit = ~uint(0) / cMaxConstraintSize;
+	static constexpr uint		cMaxContactConstraintsLimit = (~uint(0) - JPH_CACHE_LINE_SIZE) / cMaxConstraintSize;
 
 	/// The maximum value that can be passed to Init for inMaxBodyPairs. Note you should really use a lower value, using this value will cost a lot of memory!
 	static constexpr uint		cMaxBodyPairsLimit = ~uint(0) / sizeof(BodyPairMap::KeyValue);
@@ -517,7 +517,9 @@ private:
 	template <EMotionType Type1, EMotionType Type2>
 	static JPH_INLINE uint32	sGetConstraintSize(uint32 inNumContactPoints)
 	{
-		return (uint32)AlignUp(sizeof(ContactConstraint<Type1, Type2>) + (inNumContactPoints - 1) * sizeof(WorldContactPoint<Type1, Type2>), alignof(ContactConstraint<Type1, Type2>));
+		// Round up to the cache line size so that constraints never share a cache line
+		static_assert(JPH_CACHE_LINE_SIZE % alignof(ContactConstraint<Type1, Type2>) == 0);
+		return (uint32)AlignUp(sizeof(ContactConstraint<Type1, Type2>) + (inNumContactPoints - 1) * sizeof(WorldContactPoint<Type1, Type2>), JPH_CACHE_LINE_SIZE);
 	}
 
 	/// Create a new contact constraint
@@ -567,6 +569,7 @@ private:
 	CombineFunction				mCombineRestitution = [](const Body &inBody1, const SubShapeID &, const Body &inBody2, const SubShapeID &) { return max(inBody1.GetRestitution(), inBody2.GetRestitution()); };
 
 	/// The constraints that were added this frame
+	uint8 *						mConstraintsAllocation = nullptr; ///< Allocated memory for the constraints, mConstraints is this pointer aligned to the cache line size
 	uint8 *						mConstraints = nullptr; ///< Cast to ContactConstraint<MotionType1, MotionType2> depending on the motion types of the bodies in the constraint
 	uint32 *					mConstraintIdxToOffset = nullptr; ///< Maps from constraint index to offset in mConstraints
 	uint32						mMaxConstraints = 0;

@@ -167,6 +167,10 @@ public:
 	/// Sort contact constraints deterministically
 	void						SortContacts(uint32 *ioConstraintOffsetBegin, uint32 *inConstraintOffsetEnd) const;
 
+	/// Copy the contact constraints of an island to a contiguous block of memory in the order of the offsets and update the offsets to point to the copies.
+	/// This makes the solver access memory linearly. Should be called after SortContacts and before solving.
+	void						CompactContacts(uint32 *ioConstraintOffsetBegin, const uint32 *inConstraintOffsetEnd);
+
 	/// Get the affected bodies for a given constraint
 	inline void					GetAffectedBodies(uint32 inConstraintOffset, const Body *&outBody1, const Body *&outBody2) const
 	{
@@ -509,6 +513,13 @@ public:
 	static constexpr uint		cMaxBodyPairsLimit = ~uint(0) / sizeof(BodyPairMap::KeyValue);
 
 private:
+	/// Get the size of a contact constraint with inNumContactPoints contact points
+	template <EMotionType Type1, EMotionType Type2>
+	static JPH_INLINE uint32	sGetConstraintSize(uint32 inNumContactPoints)
+	{
+		return (uint32)AlignUp(sizeof(ContactConstraint<Type1, Type2>) + (inNumContactPoints - 1) * sizeof(WorldContactPoint<Type1, Type2>), alignof(ContactConstraint<Type1, Type2>));
+	}
+
 	/// Create a new contact constraint
 	template <EMotionType Type1, EMotionType Type2>
 	JPH_INLINE ContactConstraint<Type1, Type2> *CreateConstraint(bool &ioActivateAndLinkBodies, Body &inBody1, Body &inBody2, uint64 inSortKey, uint32 inCachedManifoldHandle, Vec3Arg inWorldSpaceNormal, const ContactSettings &inSettings, uint32 inNumContactPoints);

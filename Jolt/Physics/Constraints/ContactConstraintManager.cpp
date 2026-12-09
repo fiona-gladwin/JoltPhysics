@@ -763,7 +763,7 @@ template <EMotionType Type1, EMotionType Type2>
 JPH_INLINE ContactConstraintManager::ContactConstraint<Type1, Type2> *ContactConstraintManager::CreateConstraint(bool &ioActivateAndLinkBodies, Body &inBody1, Body &inBody2, uint64 inSortKey, uint32 inCachedManifoldHandle, Vec3Arg inWorldSpaceNormal, const ContactSettings &inSettings, uint32 inNumContactPoints)
 {
 	// Calculate the size of this constraint
-	uint32 constraint_size = (uint32)AlignUp(sizeof(ContactConstraint<Type1, Type2>) + (inNumContactPoints - 1) * sizeof(WorldContactPoint<Type1, Type2>), alignof(ContactConstraint<Type1, Type2>));
+	uint32 constraint_size = sGetConstraintSize<Type1, Type2>(inNumContactPoints);
 	JPH_ASSERT(constraint_size <= cMaxConstraintSize);
 
 	// Reserve space for constraint
@@ -1507,6 +1507,69 @@ void ContactConstraintManager::SortContacts(uint32 *ioConstraintOffsetBegin, uin
 		JPH_ASSERT(inLHS == inRHS, "Hash collision, ordering will be inconsistent");
 		return false;
 	});
+}
+
+void ContactConstraintManager::CompactContacts(uint32 *ioConstraintOffsetBegin, const uint32 *inConstraintOffsetEnd)
+{
+	// Small islands fit in the cache, don't spend time copying them
+	constexpr size_t cMinContactsToCompact = 64;
+	if (size_t(inConstraintOffsetEnd - ioConstraintOffsetBegin) < cMinContactsToCompact)
+		return;
+
+	JPH_PROFILE_FUNCTION();
+
+	// Build dispatch table
+	using SizeFunc = uint32 (*)(uint32);
+	static const SizeFunc table[3][3] = {
+		{
+			nullptr, // Static vs static doesn't exist
+			nullptr, // Static vs kinematic doesn't exist
+			sGetConstraintSize<EMotionType::Static, EMotionType::Dynamic>
+		},
+		{
+			nullptr, // Kinematic vs static doesn't exist
+			nullptr, // Kinematic vs kinematic doesn't exist
+			sGetConstraintSize<EMotionType::Kinematic, EMotionType::Dynamic>
+		},
+		{
+			sGetConstraintSize<EMotionType::Dynamic, EMotionType::Static>,
+			sGetConstraintSize<EMotionType::Dynamic, EMotionType::Kinematic>,
+			sGetConstraintSize<EMotionType::Dynamic, EMotionType::Dynamic>
+		}
+	};
+	auto get_constraint_size = [this](uint32 inConstraintOffset) {
+		const ContactConstraintBase &constraint = *reinterpret_cast<const ContactConstraintBase *>(mConstraints + inConstraintOffset);
+		return table[(int)constraint.mBody1->GetMotionType()][(int)constraint.mBody2->GetMotionType()](constraint.mNumContactPoints);
+	};
+
+	// Calculate the total size of the constraints
+	uint64 total_size = 0;
+	for (const uint32 *c = ioConstraintOffsetBegin; c < inConstraintOffsetEnd; ++c)
+		total_size += get_constraint_size(*c);
+
+	// Reserve space after the last constraint, the number of constraints stays the same
+	uint64 buffer_size = uint64(mMaxConstraints) * cMaxConstraintSize;
+	uint64 constraint_idx_and_constraint_offset = mNumConstraintsAndNextConstraintOffset.load(memory_order_relaxed);
+	uint64 compacted_offset;
+	do
+	{
+		// Leave the constraints where they are if the buffer overflowed or if there's not enough space left
+		compacted_offset = constraint_idx_and_constraint_offset >> 32;
+		if (uint32(constraint_idx_and_constraint_offset) > mMaxConstraints || compacted_offset + total_size > buffer_size)
+			return;
+	}
+	while (!mNumConstraintsAndNextConstraintOffset.compare_exchange_weak(constraint_idx_and_constraint_offset, constraint_idx_and_constraint_offset + (total_size << 32), memory_order_relaxed));
+
+	// Copy the constraints and update the offsets
+	uint32 constraint_offset = uint32(compacted_offset);
+	for (uint32 *c = ioConstraintOffsetBegin; c < inConstraintOffsetEnd; ++c)
+	{
+		uint32 constraint_size = get_constraint_size(*c);
+		memcpy(mConstraints + constraint_offset, mConstraints + *c, constraint_size);
+		*c = constraint_offset;
+		constraint_offset += constraint_size;
+	}
+	JPH_ASSERT(constraint_offset == compacted_offset + total_size);
 }
 
 void ContactConstraintManager::FinalizeContactCacheAndCallContactPointRemovedCallbacks(uint inExpectedNumBodyPairs, uint inExpectedNumManifolds)

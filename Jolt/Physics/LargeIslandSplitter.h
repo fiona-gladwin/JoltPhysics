@@ -127,8 +127,11 @@ public:
 		int					mNumIterations;										///< Number of iterations to do
 		int					mNumVelocitySteps;									///< Number of velocity steps to do (cached for 2nd sub step)
 		int					mNumPositionSteps;									///< Number of position steps to do
+		uint8				mPadding1[JPH_CACHE_LINE_SIZE];						///< Padding so that the atomics below, which all solver threads write to, don't share a cache line with each other or with the read only data
 		atomic<uint64>		mStatus;											///< Status of the split, see EIterationStatus
+		uint8				mPadding2[JPH_CACHE_LINE_SIZE];
 		atomic<uint>		mItemsProcessed;									///< Number of items that have been marked as processed
+		uint8				mPadding3[JPH_CACHE_LINE_SIZE];
 	};
 
 public:

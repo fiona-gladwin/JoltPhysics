@@ -1890,6 +1890,64 @@ void ContactConstraintManager::StoreAppliedImpulses(const uint32 *inConstraintOf
 }
 
 template <EMotionType Type1, EMotionType Type2>
+bool ContactConstraintManager::sSolveVelocityConstraintAndStoreAppliedImpulses(ContactConstraintBase &ioConstraint, MotionProperties *ioMotionProperties1, MotionProperties *ioMotionProperties2, ManifoldCache &inManifoldCache)
+{
+	bool any_impulse_applied = sSolveVelocityConstraint<Type1, Type2>(ioConstraint, ioMotionProperties1, ioMotionProperties2);
+	sStoreAppliedImpulses<Type1, Type2>(ioConstraint, inManifoldCache);
+	return any_impulse_applied;
+}
+
+bool ContactConstraintManager::SolveVelocityConstraintsAndStoreAppliedImpulses(const uint32 *inConstraintOffsetBegin, const uint32 *inConstraintOffsetEnd)
+{
+	JPH_PROFILE_FUNCTION();
+
+	// Build dispatch table
+	using DispatchFunc = bool (*)(ContactConstraintBase &, MotionProperties *, MotionProperties *, ManifoldCache &);
+	static const DispatchFunc table[3][3] = {
+		{
+			nullptr, // Static vs static doesn't exist
+			nullptr, // Static vs kinematic doesn't exist
+			sSolveVelocityConstraintAndStoreAppliedImpulses<EMotionType::Static, EMotionType::Dynamic>
+		},
+		{
+			nullptr, // Kinematic vs static doesn't exist
+			nullptr, // Kinematic vs kinematic doesn't exist
+			sSolveVelocityConstraintAndStoreAppliedImpulses<EMotionType::Kinematic, EMotionType::Dynamic>
+		},
+		{
+			sSolveVelocityConstraintAndStoreAppliedImpulses<EMotionType::Dynamic, EMotionType::Static>,
+			sSolveVelocityConstraintAndStoreAppliedImpulses<EMotionType::Dynamic, EMotionType::Kinematic>,
+			sSolveVelocityConstraintAndStoreAppliedImpulses<EMotionType::Dynamic, EMotionType::Dynamic>
+		}
+	};
+
+	if (inConstraintOffsetBegin >= inConstraintOffsetEnd)
+		return false;
+
+	bool any_impulse_applied = false;
+
+	ContactConstraintBase *next_constraint = reinterpret_cast<ContactConstraintBase *>(mConstraints + *inConstraintOffsetBegin);
+	for (const uint32 *next_constraint_offset = inConstraintOffsetBegin + 1; next_constraint != nullptr; ++next_constraint_offset)
+	{
+		ContactConstraintBase &constraint = *next_constraint;
+		if (next_constraint_offset < inConstraintOffsetEnd)
+		{
+			next_constraint = reinterpret_cast<ContactConstraintBase *>(mConstraints + *next_constraint_offset);
+			PrefetchL1(next_constraint);
+		}
+		else
+			next_constraint = nullptr;
+
+		// Dispatch to the correct templated form
+		Body &body1 = *constraint.mBody1;
+		Body &body2 = *constraint.mBody2;
+		any_impulse_applied |= table[(int)body1.GetMotionType()][(int)body2.GetMotionType()](constraint, body1.GetMotionPropertiesUnchecked(), body2.GetMotionPropertiesUnchecked(), *mWriteCache);
+	}
+
+	return any_impulse_applied;
+}
+
+template <EMotionType Type1, EMotionType Type2>
 bool ContactConstraintManager::sSolvePositionConstraint(ContactConstraintBase &ioConstraint, Body &ioBody1, Body &ioBody2, const PhysicsSettings &inSettings, const ManifoldCache &inManifoldCache)
 {
 	ContactConstraint<Type1, Type2> &constraint = static_cast<ContactConstraint<Type1, Type2> &>(ioConstraint);

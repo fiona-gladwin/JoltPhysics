@@ -1419,10 +1419,10 @@ void PhysicsSystem::JobSolveVelocityConstraints(PhysicsUpdateContext *ioContext,
 		// First try to get work from large islands
 		if (check_split_islands)
 		{
-			bool first_iteration;
+			bool first_iteration, last_iteration;
 			uint split_island_index;
 			uint32 *constraints_begin, *constraints_end, *contacts_begin, *contacts_end;
-			switch (mLargeIslandSplitter.FetchNextBatch(split_island_index, constraints_begin, constraints_end, contacts_begin, contacts_end, first_iteration))
+			switch (mLargeIslandSplitter.FetchNextBatch(split_island_index, constraints_begin, constraints_end, contacts_begin, contacts_end, first_iteration, last_iteration))
 			{
 			case LargeIslandSplitter::EStatus::BatchRetrieved:
 				{
@@ -1436,21 +1436,24 @@ void PhysicsSystem::JobSolveVelocityConstraints(PhysicsUpdateContext *ioContext,
 						DummyCalculateSolverSteps dummy;
 						ConstraintManager::sWarmStartVelocityConstraints(active_constraints, constraints_begin, constraints_end, warm_start_impulse_ratio, dummy);
 						mContactManager.WarmStartVelocityConstraints(contacts_begin, contacts_end, warm_start_impulse_ratio, dummy);
+
+						// Save back the lambdas in the contact cache for the warm start of the next physics update (only when there are no velocity steps)
+						if (last_iteration)
+							mContactManager.StoreAppliedImpulses(contacts_begin, contacts_end);
 					}
 					else
 					{
 						// Solve velocity constraints
 						ConstraintManager::sSolveVelocityConstraints(active_constraints, constraints_begin, constraints_end, delta_time);
-						mContactManager.SolveVelocityConstraints(contacts_begin, contacts_end);
+						if (last_iteration)
+							mContactManager.SolveVelocityConstraintsAndStoreAppliedImpulses(contacts_begin, contacts_end); // Also save back the lambdas in the contact cache for the warm start of the next physics update
+						else
+							mContactManager.SolveVelocityConstraints(contacts_begin, contacts_end);
 					}
 
 					// Mark the batch as processed
-					bool last_iteration, final_batch;
-					mLargeIslandSplitter.MarkBatchProcessed(split_island_index, constraints_begin, constraints_end, contacts_begin, contacts_end, last_iteration, final_batch);
-
-					// Save back the lambdas in the contact cache for the warm start of the next physics update
-					if (last_iteration)
-						mContactManager.StoreAppliedImpulses(contacts_begin, contacts_end);
+					bool final_batch;
+					mLargeIslandSplitter.MarkBatchProcessed(split_island_index, constraints_begin, constraints_end, contacts_begin, contacts_end, final_batch);
 
 				#ifdef JPH_TRACK_SIMULATION_STATS
 					uint64 num_ticks = GetProcessorTickCount() - start_tick;
@@ -1540,16 +1543,26 @@ void PhysicsSystem::JobSolveVelocityConstraints(PhysicsUpdateContext *ioContext,
 				mIslandBuilder.SetNumPositionSteps(island_idx, steps_calculator.GetNumPositionSteps());
 
 				// Solve velocity constraints
-				for (uint velocity_step = 0; velocity_step < steps_calculator.GetNumVelocitySteps(); ++velocity_step)
+				uint num_velocity_steps = steps_calculator.GetNumVelocitySteps();
+				bool impulses_stored = false;
+				for (uint velocity_step = 0; velocity_step < num_velocity_steps; ++velocity_step)
 				{
 					bool applied_impulse = ConstraintManager::sSolveVelocityConstraints(active_constraints, constraints_begin, constraints_end, delta_time);
-					applied_impulse |= mContactManager.SolveVelocityConstraints(contacts_begin, contacts_end);
+					if (velocity_step == num_velocity_steps - 1)
+					{
+						// Last step, also save back the lambdas in the contact cache for the warm start of the next physics update
+						applied_impulse |= mContactManager.SolveVelocityConstraintsAndStoreAppliedImpulses(contacts_begin, contacts_end);
+						impulses_stored = true;
+					}
+					else
+						applied_impulse |= mContactManager.SolveVelocityConstraints(contacts_begin, contacts_end);
 					if (!applied_impulse)
 						break;
 				}
 
-				// Save back the lambdas in the contact cache for the warm start of the next physics update
-				mContactManager.StoreAppliedImpulses(contacts_begin, contacts_end);
+				// Save back the lambdas in the contact cache for the warm start of the next physics update (if we stopped early)
+				if (!impulses_stored)
+					mContactManager.StoreAppliedImpulses(contacts_begin, contacts_end);
 			}
 
 		#ifdef JPH_TRACK_SIMULATION_STATS
@@ -2556,10 +2569,10 @@ void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext,
 		// First try to get work from large islands
 		if (check_split_islands)
 		{
-			bool first_iteration;
+			bool first_iteration, last_iteration;
 			uint split_island_index;
 			uint32 *constraints_begin, *constraints_end, *contacts_begin, *contacts_end;
-			switch (mLargeIslandSplitter.FetchNextBatch(split_island_index, constraints_begin, constraints_end, contacts_begin, contacts_end, first_iteration))
+			switch (mLargeIslandSplitter.FetchNextBatch(split_island_index, constraints_begin, constraints_end, contacts_begin, contacts_end, first_iteration, last_iteration))
 			{
 			case LargeIslandSplitter::EStatus::BatchRetrieved:
 				{
@@ -2572,8 +2585,8 @@ void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext,
 					mContactManager.SolvePositionConstraints(contacts_begin, contacts_end);
 
 					// Mark the batch as processed
-					bool last_iteration, final_batch;
-					mLargeIslandSplitter.MarkBatchProcessed(split_island_index, constraints_begin, constraints_end, contacts_begin, contacts_end, last_iteration, final_batch);
+					bool final_batch;
+					mLargeIslandSplitter.MarkBatchProcessed(split_island_index, constraints_begin, constraints_end, contacts_begin, contacts_end, final_batch);
 
 					// The final batch will update all bounds and check sleeping
 					if (final_batch)

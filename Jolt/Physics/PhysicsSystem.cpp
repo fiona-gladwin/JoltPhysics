@@ -1419,10 +1419,10 @@ void PhysicsSystem::JobSolveVelocityConstraints(PhysicsUpdateContext *ioContext,
 		// First try to get work from large islands
 		if (check_split_islands)
 		{
-			bool first_iteration;
+			bool first_iteration, parallel_split;
 			uint split_island_index;
 			uint32 *constraints_begin, *constraints_end, *contacts_begin, *contacts_end;
-			switch (mLargeIslandSplitter.FetchNextBatch(split_island_index, constraints_begin, constraints_end, contacts_begin, contacts_end, first_iteration))
+			switch (mLargeIslandSplitter.FetchNextBatch(split_island_index, constraints_begin, constraints_end, contacts_begin, contacts_end, first_iteration, parallel_split))
 			{
 			case LargeIslandSplitter::EStatus::BatchRetrieved:
 				{
@@ -1441,7 +1441,10 @@ void PhysicsSystem::JobSolveVelocityConstraints(PhysicsUpdateContext *ioContext,
 					{
 						// Solve velocity constraints
 						ConstraintManager::sSolveVelocityConstraints(active_constraints, constraints_begin, constraints_end, delta_time);
-						mContactManager.SolveVelocityConstraints(contacts_begin, contacts_end);
+						if (parallel_split)
+							mContactManager.SolveIndependentVelocityConstraints(contacts_begin, contacts_end);
+						else
+							mContactManager.SolveVelocityConstraints(contacts_begin, contacts_end);
 					}
 
 					// Mark the batch as processed
@@ -2556,10 +2559,10 @@ void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext,
 		// First try to get work from large islands
 		if (check_split_islands)
 		{
-			bool first_iteration;
+			bool first_iteration, parallel_split;
 			uint split_island_index;
 			uint32 *constraints_begin, *constraints_end, *contacts_begin, *contacts_end;
-			switch (mLargeIslandSplitter.FetchNextBatch(split_island_index, constraints_begin, constraints_end, contacts_begin, contacts_end, first_iteration))
+			switch (mLargeIslandSplitter.FetchNextBatch(split_island_index, constraints_begin, constraints_end, contacts_begin, contacts_end, first_iteration, parallel_split))
 			{
 			case LargeIslandSplitter::EStatus::BatchRetrieved:
 				{

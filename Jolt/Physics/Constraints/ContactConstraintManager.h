@@ -211,6 +211,10 @@ public:
 	/// Restitution is only applied when v_n^- is large enough and the points are moving towards collision
 	bool						SolveVelocityConstraints(const uint32 *inConstraintOffsetBegin, const uint32 *inConstraintOffsetEnd);
 
+	/// Same as SolveVelocityConstraints, but requires that no two contact constraints share a dynamic body (as is the case for a batch from a parallel split of the large island splitter).
+	/// This allows solving two contact constraints at the same time, which gives the CPU more independent instructions to execute.
+	bool						SolveIndependentVelocityConstraints(const uint32 *inConstraintOffsetBegin, const uint32 *inConstraintOffsetEnd);
+
 	/// Save back the lambdas to the contact cache for the next warm start
 	void						StoreAppliedImpulses(const uint32 *inConstraintOffsetBegin, const uint32 *inConstraintOffsetEnd) const;
 
@@ -536,6 +540,10 @@ private:
 	/// Internal helper function to solve a single velocity constraint. Templated to the motion type to reduce the amount of branches and calculations.
 	template <EMotionType Type1, EMotionType Type2>
 	static bool					sSolveVelocityConstraint(ContactConstraintBase &ioConstraint, MotionProperties *ioMotionProperties1, MotionProperties *ioMotionProperties2);
+
+	/// Internal helper function to solve two contact constraints that have the same motion types and that don't share a dynamic body at the same time.
+	template <EMotionType Type1, EMotionType Type2>
+	static bool					sSolveVelocityConstraintPair(ContactConstraintBase &ioConstraintA, MotionProperties *ioMotionPropertiesA1, MotionProperties *ioMotionPropertiesA2, ContactConstraintBase &ioConstraintB, MotionProperties *ioMotionPropertiesB1, MotionProperties *ioMotionPropertiesB2);
 
 	/// Internal helper function to store lambdas applied during sSolveVelocityConstraint.
 	template <EMotionType Type1, EMotionType Type2>

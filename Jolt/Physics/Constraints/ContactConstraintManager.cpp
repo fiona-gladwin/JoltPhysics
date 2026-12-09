@@ -1596,10 +1596,11 @@ void ContactConstraintManager::sSetVelocities(MotionProperties *ioMotionProperti
 	}
 }
 
-template <EMotionType Type1, EMotionType Type2>
+template <EMotionType Type1, EMotionType Type2, uint32 NumContactPoints>
 void ContactConstraintManager::sWarmStartConstraint(ContactConstraintBase &ioConstraint, MotionProperties *ioMotionProperties1, MotionProperties *ioMotionProperties2, float inWarmStartImpulseRatio)
 {
 	ContactConstraint<Type1, Type2> &constraint = static_cast<ContactConstraint<Type1, Type2> &>(ioConstraint);
+	JPH_ASSERT(constraint.mNumContactPoints == NumContactPoints);
 
 	bool any_impulse_applied = false;
 
@@ -1621,7 +1622,7 @@ void ContactConstraintManager::sWarmStartConstraint(ContactConstraintBase &ioCon
 	if (constraint.mAngularFrictionConstraint.IsActive() && constraint.mAngularFrictionConstraint.WarmStart(angular_velocity1, angular_velocity2, inWarmStartImpulseRatio))
 		any_impulse_applied = true;
 
-	for (uint32 i = 0; i < constraint.mNumContactPoints; ++i)
+	for (uint32 i = 0; i < NumContactPoints; ++i)
 	{
 		WorldContactPoint<Type1, Type2> &wcp = constraint.mContactPoints[i];
 		if (wcp.mNonPenetrationConstraint.WarmStart(linear_velocity1, angular_velocity1, linear_velocity2, angular_velocity2, constraint.mInvMass1, constraint.mInvMass2, ws_normal, inWarmStartImpulseRatio))
@@ -1638,23 +1639,24 @@ void ContactConstraintManager::WarmStartVelocityConstraints(const uint32 *inCons
 {
 	JPH_PROFILE_FUNCTION();
 
-	// Build dispatch table
+	// Build dispatch table, indexed by the motion types of the bodies and the number of contact points - 1
 	using DispatchFunc = void (*)(ContactConstraintBase &, MotionProperties *, MotionProperties *, float);
-	static const DispatchFunc table[3][3] = {
+	static_assert(MaxContactPoints == 4, "Update the table below");
+	static const DispatchFunc table[3][3][MaxContactPoints] = {
 		{
-			nullptr, // Static vs static doesn't exist
-			nullptr, // Static vs kinematic doesn't exist
-			sWarmStartConstraint<EMotionType::Static, EMotionType::Dynamic>
+			{ }, // Static vs static doesn't exist
+			{ }, // Static vs kinematic doesn't exist
+			{ sWarmStartConstraint<EMotionType::Static, EMotionType::Dynamic, 1>, sWarmStartConstraint<EMotionType::Static, EMotionType::Dynamic, 2>, sWarmStartConstraint<EMotionType::Static, EMotionType::Dynamic, 3>, sWarmStartConstraint<EMotionType::Static, EMotionType::Dynamic, 4> }
 		},
 		{
-			nullptr, // Kinematic vs static doesn't exist
-			nullptr, // Kinematic vs kinematic doesn't exist
-			sWarmStartConstraint<EMotionType::Kinematic, EMotionType::Dynamic>
+			{ }, // Kinematic vs static doesn't exist
+			{ }, // Kinematic vs kinematic doesn't exist
+			{ sWarmStartConstraint<EMotionType::Kinematic, EMotionType::Dynamic, 1>, sWarmStartConstraint<EMotionType::Kinematic, EMotionType::Dynamic, 2>, sWarmStartConstraint<EMotionType::Kinematic, EMotionType::Dynamic, 3>, sWarmStartConstraint<EMotionType::Kinematic, EMotionType::Dynamic, 4> }
 		},
 		{
-			sWarmStartConstraint<EMotionType::Dynamic, EMotionType::Static>,
-			sWarmStartConstraint<EMotionType::Dynamic, EMotionType::Kinematic>,
-			sWarmStartConstraint<EMotionType::Dynamic, EMotionType::Dynamic>
+			{ sWarmStartConstraint<EMotionType::Dynamic, EMotionType::Static, 1>, sWarmStartConstraint<EMotionType::Dynamic, EMotionType::Static, 2>, sWarmStartConstraint<EMotionType::Dynamic, EMotionType::Static, 3>, sWarmStartConstraint<EMotionType::Dynamic, EMotionType::Static, 4> },
+			{ sWarmStartConstraint<EMotionType::Dynamic, EMotionType::Kinematic, 1>, sWarmStartConstraint<EMotionType::Dynamic, EMotionType::Kinematic, 2>, sWarmStartConstraint<EMotionType::Dynamic, EMotionType::Kinematic, 3>, sWarmStartConstraint<EMotionType::Dynamic, EMotionType::Kinematic, 4> },
+			{ sWarmStartConstraint<EMotionType::Dynamic, EMotionType::Dynamic, 1>, sWarmStartConstraint<EMotionType::Dynamic, EMotionType::Dynamic, 2>, sWarmStartConstraint<EMotionType::Dynamic, EMotionType::Dynamic, 3>, sWarmStartConstraint<EMotionType::Dynamic, EMotionType::Dynamic, 4> }
 		}
 	};
 
@@ -1678,7 +1680,8 @@ void ContactConstraintManager::WarmStartVelocityConstraints(const uint32 *inCons
 		Body &body2 = *constraint.mBody2;
 		MotionProperties *motion_properties1 = body1.GetMotionPropertiesUnchecked();
 		MotionProperties *motion_properties2 = body2.GetMotionPropertiesUnchecked();
-		table[(int)body1.GetMotionType()][(int)body2.GetMotionType()](constraint, motion_properties1, motion_properties2, inWarmStartImpulseRatio);
+		JPH_ASSERT(constraint.mNumContactPoints >= 1 && constraint.mNumContactPoints <= MaxContactPoints);
+		table[(int)body1.GetMotionType()][(int)body2.GetMotionType()][constraint.mNumContactPoints - 1](constraint, motion_properties1, motion_properties2, inWarmStartImpulseRatio);
 
 		// Call callbacks
 		if (body1.IsDynamic())

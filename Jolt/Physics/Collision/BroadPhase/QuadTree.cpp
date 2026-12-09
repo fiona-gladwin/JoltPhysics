@@ -1454,6 +1454,16 @@ void QuadTree::FindCollidingPairs(const BodyVector &inBodies, const BodyID *inAc
 		AABox bounds1 = body1.GetWorldSpaceBounds();
 		bounds1.ExpandBy(Vec3::sReplicate(inSpeculativeContactDistance));
 
+	#ifdef JPH_USE_AVX
+		// Splat the bounding box to 8 lanes so we can test the children of 2 nodes at the same time
+		__m256 bounds1_minx = _mm256_set1_ps(bounds1.mMin.GetX());
+		__m256 bounds1_miny = _mm256_set1_ps(bounds1.mMin.GetY());
+		__m256 bounds1_minz = _mm256_set1_ps(bounds1.mMin.GetZ());
+		__m256 bounds1_maxx = _mm256_set1_ps(bounds1.mMax.GetX());
+		__m256 bounds1_maxy = _mm256_set1_ps(bounds1.mMax.GetY());
+		__m256 bounds1_maxz = _mm256_set1_ps(bounds1.mMax.GetZ());
+	#endif
+
 		// Test each body with the tree
 		node_stack[0] = root_node.GetNodeID();
 		int top = 0;
@@ -1478,6 +1488,58 @@ void QuadTree::FindCollidingPairs(const BodyVector &inBodies, const BodyID *inAc
 					}
 				}
 			}
+		#ifdef JPH_USE_AVX
+			else if (child_node_id.IsValid() && top > 0 && node_stack[top - 1].IsValid() && node_stack[top - 1].IsNode())
+			{
+				// The next node on the stack is also a normal node, process both nodes at the same time
+				const Node &node = mAllocator->Get(child_node_id.GetNodeIndex());
+				const Node &next_node = mAllocator->Get(node_stack[top - 1].GetNodeIndex());
+				JPH_ASSERT(IsAligned(&node, JPH_CACHE_LINE_SIZE));
+				JPH_ASSERT(IsAligned(&next_node, JPH_CACHE_LINE_SIZE));
+
+				// Get bounds of 4 children of both nodes
+				Vec4 bounds_minx, bounds_miny, bounds_minz, bounds_maxx, bounds_maxy, bounds_maxz;
+				node.LoadChildBounds(bounds_minx, bounds_miny, bounds_minz, bounds_maxx, bounds_maxy, bounds_maxz);
+				Vec4 next_bounds_minx, next_bounds_miny, next_bounds_minz, next_bounds_maxx, next_bounds_maxy, next_bounds_maxz;
+				next_node.LoadChildBounds(next_bounds_minx, next_bounds_miny, next_bounds_minz, next_bounds_maxx, next_bounds_maxy, next_bounds_maxz);
+				auto combine = [](Vec4Arg inLow, Vec4Arg inHigh) { return _mm256_insertf128_ps(_mm256_castps128_ps256(inLow.mValue), inHigh.mValue, 1); };
+
+				// Test separation over each axis for 8 children, same test as AABox4VsBox
+				__m256 nooverlapx = _mm256_or_ps(_mm256_cmp_ps(bounds1_minx, combine(bounds_maxx, next_bounds_maxx), _CMP_GT_OS), _mm256_cmp_ps(combine(bounds_minx, next_bounds_minx), bounds1_maxx, _CMP_GT_OS));
+				__m256 nooverlapy = _mm256_or_ps(_mm256_cmp_ps(bounds1_miny, combine(bounds_maxy, next_bounds_maxy), _CMP_GT_OS), _mm256_cmp_ps(combine(bounds_miny, next_bounds_miny), bounds1_maxy, _CMP_GT_OS));
+				__m256 nooverlapz = _mm256_or_ps(_mm256_cmp_ps(bounds1_minz, combine(bounds_maxz, next_bounds_maxz), _CMP_GT_OS), _mm256_cmp_ps(combine(bounds_minz, next_bounds_minz), bounds1_maxz, _CMP_GT_OS));
+				__m256 nooverlap = _mm256_or_ps(_mm256_or_ps(nooverlapx, nooverlapy), nooverlapz);
+
+				// The lower half contains the results for this node, the upper half the results for the next node
+				UVec4 overlap = UVec4::sNot(UVec4(_mm_castps_si128(_mm256_castps256_ps128(nooverlap))));
+				UVec4 next_overlap = UVec4::sNot(UVec4(_mm_castps_si128(_mm256_extractf128_ps(nooverlap, 1))));
+				int num_results = overlap.CountTrues();
+				int next_num_results = next_overlap.CountTrues();
+
+				// Ensure there is space on the stack (falls back to heap if there isn't)
+				if (top + 8 >= (int)node_stack_array.size())
+				{
+					sQuadTreePerformanceWarning();
+					node_stack_array.resize(node_stack_array.size() << 1);
+					node_stack = node_stack_array.data();
+				}
+
+				// Replace the next node by its overlapping children
+				--top;
+				if (next_num_results > 0)
+				{
+					UVec4::sSort4True(next_overlap, next_node.LoadChildNodeIDs()).StoreInt4((uint32 *)&node_stack[top]);
+					top += next_num_results;
+				}
+
+				// Push the overlapping children of this node on top so that they are visited first, this gives the same order as visiting the nodes one by one
+				if (num_results > 0)
+				{
+					UVec4::sSort4True(overlap, node.LoadChildNodeIDs()).StoreInt4((uint32 *)&node_stack[top]);
+					top += num_results;
+				}
+			}
+		#endif
 			else if (child_node_id.IsValid())
 			{
 				// Process normal node

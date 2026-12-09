@@ -288,24 +288,12 @@ private:
 	friend class BodyManager;
 	friend class Body;
 
-	// 1st cache line
+	// 1st cache line, the velocity solver only needs the velocities and the allowed DOFs so they are kept together
 	// 16 byte aligned
 	Vec3					mLinearVelocity { Vec3::sZero() };								///< World space linear velocity of the center of mass (m/s)
 	Vec3					mAngularVelocity { Vec3::sZero() };								///< World space angular velocity (rad/s)
-	Vec3					mInvInertiaDiagonal;											///< Diagonal of inverse inertia matrix: D
-	Quat					mInertiaRotation;												///< Rotation (R) that takes inverse inertia diagonal to local space: Ibody^-1 = R * D * R^-1
 
-	// 2nd cache line
 	// 4 byte aligned
-	Float3					mForce { 0, 0, 0 };												///< Accumulated world space force (N). Note loaded through intrinsics so ensure that the 4 bytes after this are readable!
-	Float3					mTorque { 0, 0, 0 };											///< Accumulated world space torque (N m). Note loaded through intrinsics so ensure that the 4 bytes after this are readable!
-	float					mInvMass;														///< Inverse mass of the object (1/kg)
-	float					mLinearDamping;													///< Linear damping: dv/dt = -c * v. Value should be zero or positive and is usually close to 0.
-	float					mAngularDamping;												///< Angular damping: dw/dt = -c * w. Value should be zero or positive and is usually close to 0.
-	float					mMaxLinearVelocity;												///< Maximum linear velocity that this body can reach (m/s)
-	float					mMaxAngularVelocity;											///< Maximum angular velocity that this body can reach (rad/s)
-	float					mGravityFactor;													///< Factor to multiply gravity with
-	atomic<uint32>			mIndexInActiveBodies = cInactiveIndex;							///< If the body is active, this is the index in the active body list or cInactiveIndex if it is not active (note that there are 2 lists, one for rigid and one for soft bodies). Only modified while holding BodyManager::mActiveBodiesMutex but it is read without lock (see BodyManager::AddBodyToActiveBodies) so accessed atomically using relaxed memory order.
 	uint32					mIslandIndex = cInactiveIndex;									///< Index of the island that this body is part of, when the body has not yet been updated or is not active this is cInactiveIndex
 
 	// 1 byte aligned
@@ -315,7 +303,27 @@ private:
 	uint8					mNumVelocityStepsOverride = 0;									///< Used only when this body is dynamic and colliding. Override for the number of solver velocity iterations to run, 0 means use the default in PhysicsSettings::mNumVelocitySteps. The number of iterations to use is the max of all contacts and constraints in the island.
 	uint8					mNumPositionStepsOverride = 0;									///< Used only when this body is dynamic and colliding. Override for the number of solver position iterations to run, 0 means use the default in PhysicsSettings::mNumPositionSteps. The number of iterations to use is the max of all contacts and constraints in the island.
 
+	// 16 byte aligned
+	Vec3					mInvInertiaDiagonal;											///< Diagonal of inverse inertia matrix: D
+
+	// 2nd cache line
+	// 16 byte aligned
+	Quat					mInertiaRotation;												///< Rotation (R) that takes inverse inertia diagonal to local space: Ibody^-1 = R * D * R^-1
+
+	// 4 byte aligned
+	Float3					mForce { 0, 0, 0 };												///< Accumulated world space force (N). Note loaded through intrinsics so ensure that the 4 bytes after this are readable!
+	Float3					mTorque { 0, 0, 0 };											///< Accumulated world space torque (N m). Note loaded through intrinsics so ensure that the 4 bytes after this are readable!
+	float					mInvMass;														///< Inverse mass of the object (1/kg)
+	float					mLinearDamping;													///< Linear damping: dv/dt = -c * v. Value should be zero or positive and is usually close to 0.
+	float					mAngularDamping;												///< Angular damping: dw/dt = -c * w. Value should be zero or positive and is usually close to 0.
+	float					mMaxLinearVelocity;												///< Maximum linear velocity that this body can reach (m/s)
+	float					mMaxAngularVelocity;											///< Maximum angular velocity that this body can reach (rad/s)
+	float					mGravityFactor;													///< Factor to multiply gravity with
+
 	// 3rd cache line (least frequently used)
+	// 4 byte aligned
+	atomic<uint32>			mIndexInActiveBodies = cInactiveIndex;							///< If the body is active, this is the index in the active body list or cInactiveIndex if it is not active (note that there are 2 lists, one for rigid and one for soft bodies). Only modified while holding BodyManager::mActiveBodiesMutex but it is read without lock (see BodyManager::AddBodyToActiveBodies) so accessed atomically using relaxed memory order.
+
 	// 4 byte aligned (or 8 byte if running in double precision)
 #ifdef JPH_DOUBLE_PRECISION
 	Double3					mSleepTestOffset;												///< mSleepTestSpheres are relative to this offset to prevent floating point inaccuracies. Warning: Loaded using sLoadDouble3Unsafe which will read 8 extra bytes.
